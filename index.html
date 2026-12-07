@@ -2137,15 +2137,23 @@ function printHTML(inner,titulo){
   const doc=`<!doctype html><html><head><meta charset="utf-8"><title>${titulo}</title><style>
     @page{size:${page} auto;margin:2mm}
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:'Courier New',ui-monospace,monospace;color:#000;background:#fff;font-size:12px;line-height:1.35}
-    .cupom{width:${largura};margin:0 auto;padding:2mm 0}
-    .c{text-align:center}.r{text-align:right}.b{font-weight:bold}.muted{font-size:11px}
-    .lg{max-width:42mm;max-height:22mm;object-fit:contain;margin:0 auto 4px;display:block}
-    .hr{border:none;border-top:1px dashed #000;margin:5px 0}
-    .row{display:flex;justify-content:space-between;gap:6px}
-    .row .nm,.nm{flex:1;word-break:break-word}
-    h1{font-size:14px;text-align:center}.big{font-size:15px}
-    table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}
+    body{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;font-size:13px;line-height:1.3;font-weight:600;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .cupom{width:${largura};margin:0 auto;padding:1mm 0}
+    .c{text-align:center}.r{text-align:right;white-space:nowrap}.b,b{font-weight:800}.sm{font-size:11.5px;font-weight:600}
+    .lg{max-width:44mm;max-height:24mm;object-fit:contain;margin:0 auto 3px;display:block;filter:grayscale(1) contrast(1.6)}
+    .emp{font-size:16px;font-weight:900;text-align:center;text-transform:uppercase;letter-spacing:.3px}
+    .hr{border-top:1.5px dashed #000;margin:5px 0}.hr2{border-top:2.5px solid #000;margin:6px 0}
+    .ped{font-size:20px;font-weight:900;text-align:center;margin-top:2px}
+    .tag{text-align:center;font-weight:900;font-size:13px;border:2px solid #000;border-radius:4px;padding:2px 0;margin:4px 0 2px}
+    .cli{font-size:16px;font-weight:900}
+    .end{font-size:13px;font-weight:700;margin-top:2px}
+    .ref{font-size:12.5px;font-weight:800;margin-top:2px}
+    table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1.5px 0;font-weight:700}
+    .it td{padding:2px 0}.it .th td{font-size:11px;font-weight:900;border-bottom:1px solid #000}.q{width:9mm;font-weight:900}
+    .tot td{font-size:19px;font-weight:900;padding-top:3px}
+    .box{border:2px solid #000;text-align:center;font-weight:900;font-size:14px;padding:4px;margin-top:6px}
+    .row{display:table;width:100%;table-layout:auto}.row>span{display:table-cell;vertical-align:top}.row>span:last-child{text-align:right;white-space:nowrap;padding-left:6px}
+    .muted{font-size:11.5px}h1{font-size:15px;text-align:center;font-weight:900}.big{font-size:16px;font-weight:900}
     @media screen{body{background:#e9edf7;padding:18px}.cupom{background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.16);padding:6mm 4mm;border-radius:4px}}
     .noprint{text-align:center;margin:14px auto 0}
     .noprint button{font:inherit;padding:9px 18px;margin:0 4px;border:1px solid #12307f;border-radius:7px;background:#12307f;color:#fff;cursor:pointer;font-weight:bold}
@@ -2160,34 +2168,52 @@ function printHTML(inner,titulo){
 function imprimirCupom(id){
   const v=DB.vendas.find(x=>x.id===id);if(!v)return;
   const c=clienteById(v.clienteId);const cf=DB.config;const saldo=saldoFiado(v);const sf=statusFiado(v);
-  const linhas=v.itens.map(i=>`<tr><td class="nm">${esc(i.qtd)}x ${esc(i.nome)}<div class="muted">&nbsp;&nbsp;${money(i.unit)} un</div></td><td class="r">${money(i.qtd*i.unit)}</td></tr>`).join('');
-  const pag=(v.pagamentos||[]).map(p=>`<div class="row"><span>${esc(p.forma)}</span><span>${money(p.valor)}</span></div>`).join('');
+  const L=(a,b,cls)=>`<tr class="${cls||''}"><td>${a}</td><td class="r">${b}</td></tr>`;
+  const itens=v.itens.map(i=>`<tr><td class="q">${esc(i.qtd)}x</td><td>${esc(i.nome)}<div class="sm">${money(i.unit)} cada</div></td><td class="r">${money(i.qtd*i.unit)}</td></tr>`).join('');
+  const qtdTot=v.itens.reduce((a,i)=>a+(+i.qtd||0),0);
+  const pagto=(v.pagamentos||[]).map(p=>L(esc(p.forma),money(p.valor))).join('');
+  const rec=v.recebEntregador;
+  const tipo=v.retirada?'RETIRADA NO BALCÃO':'ENTREGA';
+  const end=c?enderecoCompleto(c):(v.endereco||'');
+  const zap=(cf.whatsappPedidos||cf.telefone||'').replace(/\D/g,'');
+  const zapFmt=zap.length>=10?'('+zap.slice(0,2)+') '+zap.slice(2,-4)+'-'+zap.slice(-4):(cf.telefone||'');
   const inner=`
    ${LOGO?`<img class="lg" src="${LOGO}">`:''}
-   <h1 class="b">${esc(cf.empresa||'')}</h1>
-   ${cf.slogan?`<div class="c muted">${esc(cf.slogan)}</div>`:''}
-   ${cf.endereco?`<div class="c muted">${esc(cf.endereco)}</div>`:''}
-   ${[cf.telefone?('Tel '+cf.telefone):'',cf.cnpj?('CNPJ '+cf.cnpj):''].filter(Boolean).length?`<div class="c muted">${[cf.telefone?('Tel '+esc(cf.telefone)):'',cf.cnpj?('CNPJ '+esc(cf.cnpj)):''].filter(Boolean).join(' | ')}</div>`:''}
-   <hr class="hr">
-   <div class="row"><span>PEDIDO</span><span class="b">#${v.numero}</span></div>
-   <div class="row"><span>DATA</span><span>${fmtDate(v.data)} ${esc(v.hora||'')}</span></div>
-   ${c?`<div class="row"><span>CLIENTE</span><span class="r b">${esc(c.nome)}</span></div>${c.telefone?`<div class="row muted"><span>Fone</span><span>${esc(c.telefone)}</span></div>`:''}${enderecoCompleto(c)?`<div class="muted">Entrega: ${esc(enderecoCompleto(c))}</div>`:''}`:'<div class="row"><span>CLIENTE</span><span>Consumidor</span></div>'}
-   ${v.entregador?`<div class="row"><span>ENTREGADOR</span><span>${esc(v.entregador)}</span></div>`:''}
-   <hr class="hr">
-   <table>${linhas}</table>
-   <hr class="hr">
-   <div class="row"><span>Subtotal</span><span>${money(v.subtotal)}</span></div>
-   ${v.desconto?`<div class="row"><span>Desconto</span><span>- ${money(v.desconto)}</span></div>`:''}
-   ${v.taxaEntrega?`<div class="row"><span>Taxa de entrega</span><span>${money(v.taxaEntrega)}</span></div>`:''}
-   <div class="row big b"><span>TOTAL</span><span>${money(v.total)}</span></div>
-   <hr class="hr">
-   ${pag}
-   ${sf&&saldo>0?`<div class="row b"><span>*** FIADO ***</span><span>${money(saldo)}</span></div>${v.vencimento?`<div class="row"><span>Vencimento</span><span>${fmtDate(v.vencimento)}</span></div>`:''}`:''}
-   ${cf.pixKey?`<hr class="hr"><div class="c muted">PIX: ${esc(cf.pixKey)}</div>`:''}
-   <hr class="hr">
-   <div class="c">Obrigado pela preferencia!</div>
-   <div class="c muted b">${esc(cf.empresa||'')}</div>
-   <div class="c muted">.</div>`;
+   <div class="emp">${esc(cf.empresa||'')}</div>
+   ${cf.slogan?`<div class="c sm">${esc(cf.slogan)}</div>`:''}
+   ${cf.endereco?`<div class="c sm">${esc(cf.endereco)}</div>`:''}
+   ${cf.cnpj?`<div class="c sm">CNPJ ${esc(cf.cnpj)}</div>`:''}
+   ${zapFmt?`<div class="c b">WhatsApp ${esc(zapFmt)}</div>`:''}
+   <div class="hr2"></div>
+   <div class="ped">PEDIDO #${v.numero}</div>
+   <div class="c b">${fmtDate(v.data)} - ${esc(v.hora||'')}</div>
+   <div class="tag">${tipo}</div>
+   <div class="hr"></div>
+   ${c?`<div class="cli">${esc(c.nome)}</div>${(c.whatsapp||c.telefone)?`<div class="b">Tel: ${esc(c.whatsapp||c.telefone)}</div>`:''}`:`<div class="cli">Consumidor</div>`}
+   ${!v.retirada&&end?`<div class="end">${esc(end)}</div>`:''}
+   ${!v.retirada&&c&&c.referencia?`<div class="ref">Ref.: ${esc(c.referencia)}</div>`:''}
+   ${v.obs?`<div class="ref">Obs.: ${esc(v.obs)}</div>`:''}
+   <div class="hr"></div>
+   <table class="it"><tr class="th"><td class="q">Qtd</td><td>Produto</td><td class="r">Valor</td></tr>${itens}</table>
+   <div class="hr"></div>
+   <table>
+     ${L('Itens',qtdTot)}
+     ${L('Subtotal',money(v.subtotal))}
+     ${v.desconto?L('Desconto','- '+money(v.desconto)):''}
+     ${v.taxaEntrega?L('Taxa de entrega',money(v.taxaEntrega)):''}
+   </table>
+   <table><tr class="tot"><td>TOTAL</td><td class="r">${money(v.total)}</td></tr></table>
+   <div class="hr"></div>
+   <div class="b">PAGAMENTO</div>
+   <table>${pagto}${rec&&rec.recebido?L('Recebido',money(rec.recebido))+L('Troco',money(rec.troco||0),'b'):''}</table>
+   ${sf&&saldo>0?`<div class="box">FIADO: ${money(saldo)}${v.vencimento?`<br>Vence em ${fmtDate(v.vencimento)}`:''}</div>`:''}
+   ${v.entregador&&!v.retirada?`<div class="hr"></div><table>${L('Entregador',esc(v.entregador))}</table>`:''}
+   ${cf.pixKey?`<div class="hr"></div><div class="c b">Chave PIX</div><div class="c">${esc(cf.pixKey)}</div>`:''}
+   <div class="hr2"></div>
+   <div class="c b">Obrigado pela preferência!</div>
+   ${zapFmt?`<div class="c sm">Peça seu gás pelo WhatsApp<br><b>${esc(zapFmt)}</b></div>`:''}
+   <div class="c sm" style="margin-top:4px">Documento sem valor fiscal</div>
+   <div style="height:10mm"></div>`;
   printHTML(inner,'Cupom #'+v.numero);
 }
 function vendaOkModal(id){
