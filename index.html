@@ -514,9 +514,31 @@ function limparDemoDB(){
   if(cxDemo(DB.caixaAtual))DB.caixaAtual=null;
   DB.caixas=(DB.caixas||[]).filter(c=>!cxDemo(c));
   const demoU={u2:'Bruna Atendente',u3:'Carlos Financeiro',u4:'Jonas Entregador'};
-  DB.usuarios=(DB.usuarios||[]).filter(u=>!(demoU[u.id]&&demoU[u.id]===u.nome&&u.senha==='123'));
+  DB.usuarios=(DB.usuarios||[]).filter(u=>!(demoU[u.id]&&demoU[u.id]===u.nome&&(u.senha==='123'||(u.senhaHash&&senhaConfere(u,'123')))));
   (DB.produtos||[]).forEach(p=>{const e=SEED_EST[p.id];if(e&&p.estoque===e[0]&&(p.cheios||0)===e[1]&&(p.vazios||0)===e[2]){p.estoque=0;p.cheios=0;p.vazios=0;}});
   DB.config.demoLimpo=true;
+}
+
+/* ========== SENHAS PROTEGIDAS ========== */
+function sha256hex(str){
+  const b=new TextEncoder().encode(str);const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  const l=b.length,n=((l+9+63)>>6)<<6,m=new Uint8Array(n);m.set(b);m[l]=0x80;const bits=l*8;const dv=new DataView(m.buffer);dv.setUint32(n-4,bits>>>0);dv.setUint32(n-8,Math.floor(bits/4294967296));
+  let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];const w=new Uint32Array(64);const r=(x,k)=>(x>>>k)|(x<<(32-k));
+  for(let o=0;o<n;o+=64){for(let i=0;i<16;i++)w[i]=dv.getUint32(o+i*4);for(let i=16;i<64;i++){const s0=r(w[i-15],7)^r(w[i-15],18)^(w[i-15]>>>3),s1=r(w[i-2],17)^r(w[i-2],19)^(w[i-2]>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0;}
+    let [a,bb,c,d,e,f,g,hh]=h;for(let i=0;i<64;i++){const S1=r(e,6)^r(e,11)^r(e,25),ch=(e&f)^(~e&g),t1=(hh+S1+ch+K[i]+w[i])>>>0,S0=r(a,2)^r(a,13)^r(a,22),mj=(a&bb)^(a&c)^(bb&c),t2=(S0+mj)>>>0;hh=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=bb;bb=a;a=(t1+t2)>>>0;}
+    h=[(h[0]+a)>>>0,(h[1]+bb)>>>0,(h[2]+c)>>>0,(h[3]+d)>>>0,(h[4]+e)>>>0,(h[5]+f)>>>0,(h[6]+g)>>>0,(h[7]+hh)>>>0];}
+  return h.map(x=>x.toString(16).padStart(8,'0')).join('');
+}
+function senhaHashDe(salt,p){return sha256hex('cgz1|'+salt+'|'+p);}
+function senhaConfere(u,p){if(!u||!p)return false;if(u.senhaHash)return u.senhaHash===senhaHashDe(u.salt||'',p);return u.senha===p;}
+function senhaPadrao(u){return !!(u&&(u.senhaPadrao||u.senha==='admin'||u.senha==='123'));}
+let HASH_SERVER=false;
+function definirSenha(u,p){const a=new Uint8Array(8);window.crypto.getRandomValues(a);u.salt=Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join('');u.senhaHash=senhaHashDe(u.salt,p);u.senhaPadrao=(p==='admin'||p==='123');if(!syncOn()||HASH_SERVER)delete u.senha;else u.senha=p;}
+async function protegerSenhas(){
+  if(syncOn()){try{const v=await sbRpc('gas_versao',{});HASH_SERVER=(+v||0)>=2;}catch(e){HASH_SERVER=false;}}
+  if(syncOn()&&!HASH_SERVER)return;
+  let mudou=false;(DB.usuarios||[]).forEach(u=>{if(u.senha!=null&&u.senha!==''){if(!u.senhaHash||!senhaConfere(u,u.senha))definirSenha(u,u.senha);delete u.senha;mudou=true;}});
+  if(mudou)save();
 }
 
 /* ========== FIADO / FINANCE HELPERS ========== */
@@ -671,6 +693,7 @@ RENDER.dashboard=function(){
   const kpi=(icn,cls,lbl,val,foot)=>`<div class="kpi"><div class="ic ${cls}">${ic(icn)}</div><div class="lbl">${lbl}</div><div class="val tnum">${val}</div>${foot?`<div class="foot">${foot}</div>`:''}</div>`;
 
   $('#content').innerHTML=`
+   ${recompraCardHTML()}
    <div class="kpis">
      ${kpi('cart','blue','Vendas de hoje',money(totalHoje),`${vHoje.length} pedido${vHoje.length!=1?'s':''} hoje`)}
      ${kpi('chart','navy','Vendas do mês',money(totalMes),`${vMes.length} vendas`)}
@@ -1791,15 +1814,18 @@ function formUsuario(id){
    <div class="form-grid">
      <div class="field full"><label>Nome *</label><input id="u_nome" value="${esc(u.nome)}"></div>
      <div class="field"><label>Login *</label><input id="u_login" value="${esc(u.login)}"></div>
-     <div class="field"><label>Senha *</label><input id="u_senha" value="${esc(u.senha)}"></div>
+     <div class="field"><label>Senha ${id?"(deixe em branco pra manter)":"*"}</label><input id="u_senha" type="password" autocomplete="new-password" value="" placeholder="${id?"••••••":""}"></div>
      <div class="field full"><label>Perfil de acesso</label><select id="u_papel">${['Administrador','Atendente','Financeiro','Entregador'].map(p=>`<option ${u.papel===p?'selected':''}>${p}</option>`).join('')}</select></div>
    </div>`,
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="saveUser">Salvar</button>`);
   $('#saveUser').onclick=()=>{
     const nome=$('#u_nome').value.trim(),login=$('#u_login').value.trim(),senha=$('#u_senha').value;
-    if(!nome||!login||!senha){toast('Preencha todos os campos','err');return;}
-    const data={nome,login,senha,papel:$('#u_papel').value};
-    if(id){Object.assign(u,data);}else{DB.usuarios.push({id:uid(),...data});}
+    if(!nome||!login||(!id&&!senha)){toast('Preencha nome, login e senha','err');return;}
+    if(senha&&senha.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}
+    if(DB.usuarios.some(x=>x.id!==id&&(x.login||'').toLowerCase()===login.toLowerCase())){toast('Já existe um usuário com esse login','err');return;}
+    const data={nome,login,papel:$('#u_papel').value};
+    let alvo;if(id){Object.assign(u,data);alvo=u;}else{alvo={id:uid(),...data};DB.usuarios.push(alvo);}
+    if(senha)definirSenha(alvo,senha);
     save();closeModal();toast('Usuário salvo','ok');RENDER.usuarios();
   };
 }
@@ -2021,6 +2047,7 @@ function enviarWhats(id,statusKey){const v=DB.vendas.find(x=>x.id===id);if(!v)re
 let MAP_VIEW=null, MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], DRAW_LAYER=null, COM_INI='', COM_FIM='';
 RENDER.mapa=function(){
   setTimeout(()=>geoPendentes(false),400);
+  setTimeout(areasReaisAuto,800);
   const tabs=[['operacao','Operação'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
   $('#content').innerHTML=`
    <div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${tabs.map(([k,l])=>`<button class="${MAP_TAB===k?'active':''}" onclick="mapTab('${k}')">${l}</button>`).join('')}</div>
@@ -2097,6 +2124,36 @@ function redrawTemp(){if(DRAW_LAYER){try{MAP.removeLayer(DRAW_LAYER);}catch(e){}
 function startDraw(){DRAW_MODE=true;DRAW_PTS=[];toast('Clique no mapa para marcar os limites da área','ok');renderMapPanel();}
 function undoDraw(){DRAW_PTS.pop();redrawTemp();}
 function cancelDraw(){DRAW_MODE=false;DRAW_PTS=[];if(DRAW_LAYER){try{MAP.removeLayer(DRAW_LAYER);}catch(e){}DRAW_LAYER=null;}renderMapPanel();}
+/* ---- contorno oficial do bairro (OpenStreetMap) ---- */
+const AREA_SEED={a1:'-22.905,-43.705|-22.905,-43.66|-22.945,-43.66|-22.945,-43.705',a2:'-22.96,-43.73|-22.96,-43.69|-22.995,-43.69|-22.995,-43.73',a3:'-22.87,-43.65|-22.87,-43.61|-22.905,-43.61|-22.905,-43.65'};
+function areaEhExemplo(a){return a&&AREA_SEED[a.id]&&(a.poligono||[]).map(p=>(+p[0])+','+(+p[1])).join('|')===AREA_SEED[a.id];}
+function simplificarAnel(pts,max){if(pts.length<=max)return pts;const passo=pts.length/max;const out=[];for(let i=0;i<pts.length;i+=passo)out.push(pts[Math.floor(i)]);return out;}
+async function contornoBairro(nomeBairro){
+  const nome=(nomeBairro||'').replace(/\(.*?\)/g,'').trim();if(!nome)return null;
+  const cidade=(DB.config.cidade||'Rio de Janeiro');
+  try{const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=0.0003&limit=5&countrycodes=br&q=${encodeURIComponent(nome+', '+cidade)}`,{headers:{Accept:'application/json'}});
+    const j=await r.json();const c=DB.config.mapCenter||[-22.925,-43.68];
+    const it=(j||[]).find(x=>x.geojson&&/Polygon/.test(x.geojson.type)&&Math.abs(+x.lat-c[0])<1&&Math.abs(+x.lon-c[1])<1);
+    if(!it)return null;
+    let aneis=it.geojson.type==='Polygon'?[it.geojson.coordinates[0]]:it.geojson.coordinates.map(p=>p[0]);
+    aneis.sort((a,b)=>b.length-a.length);
+    return simplificarAnel(aneis[0].map(([lng,lat])=>[+lat.toFixed(5),+lng.toFixed(5)]),160);
+  }catch(e){return null;}
+}
+async function areaContornoOficial(id){
+  const a=(DB.areas||[]).find(x=>x.id===id);if(!a)return;
+  const nome=(a.bairros&&a.bairros[0])||a.nome;toast('Buscando o contorno de '+nome+'...','ok');
+  const pol=await contornoBairro(nome);
+  if(!pol){toast('Não achei o contorno oficial de "'+nome+'". Desenhe a área no mapa.','err');return;}
+  a.poligono=pol;save();toast('Área '+a.nome+' atualizada com o contorno oficial','ok');if(CURRENT==='mapa')RENDER.mapa();
+}
+let AREAS_AUTO_FEITO=false;
+async function areasReaisAuto(){
+  if(AREAS_AUTO_FEITO)return;AREAS_AUTO_FEITO=true;
+  const ex=(DB.areas||[]).filter(areaEhExemplo);if(!ex.length)return;
+  let ok=0;for(const a of ex){const pol=await contornoBairro((a.bairros&&a.bairros[0])||a.nome);if(pol){const a2=(DB.areas||[]).find(x=>x.id===a.id);if(a2&&areaEhExemplo(a2)){a2.poligono=pol;ok++;}}await new Promise(r=>setTimeout(r,1100));}
+  if(ok){save();toast('🗺️ '+ok+' área(s) trocadas pelo contorno oficial do bairro','ok');if(CURRENT==='mapa'&&!DRAW_MODE)RENDER.mapa();}
+}
 function saveDraw(){if(DRAW_PTS.length<3){toast('Marque ao menos 3 pontos','err');return;}formArea(null,DRAW_PTS.slice());DRAW_MODE=false;}
 
 function renderMapPanel(){
@@ -2124,7 +2181,7 @@ function renderMapPanel(){
      </div>
      ${(DB.areas||[]).map(a=>`<div class="region-card"><div class="rc-h"><span class="dotc" style="background:${a.cor}"></span><b style="flex:1">${esc(a.nome)}</b><span class="tag ${a.status==='atende'?'green':a.status==='expansao'?'amber':'red'}">${a.status==='atende'?'Atende':a.status==='expansao'?'Expansão':'Não atende'}</span></div>
        <div style="font-size:12px;color:var(--muted);line-height:1.7">Bairros: ${esc((a.bairros||[]).join(', ')||'—')}<br>Taxa ${money(a.taxa)}${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''} · ~${a.tempoMedio} min</div>
-       <div style="display:flex;gap:6px;margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="formArea('${a.id}')">Editar</button><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="delArea('${a.id}')">Excluir</button></div></div>`).join('')}`;
+       ${areaEhExemplo(a)?'<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:6px">⚠️ Contorno de exemplo (quadrado)</div>':''}<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="formArea('${a.id}')">Editar</button><button class="btn btn-ghost btn-sm" onclick="areaContornoOficial('${a.id}')" title="Buscar o limite oficial do bairro">🗺️ Contorno oficial</button><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="delArea('${a.id}')">Excluir</button></div></div>`).join('')}`;
   }else if(MAP_TAB==='comercial'){
     if(!COM_INI){const x=new Date();x.setDate(x.getDate()-29);COM_INI=isoLocal(x);COM_FIM=today();}
     const periodos=[['hoje','Hoje'],['ontem','Ontem'],['7','7 dias'],['30','30 dias'],['mes','Este mês']];
@@ -2754,6 +2811,30 @@ function ticketMedioCliente(cliId){const vs=comprasCliente(cliId);return vs.leng
 function aniversariantesHoje(){const t=today().slice(5);return DB.clientes.filter(c=>c.nascimento&&c.nascimento.slice(5)===t);}
 function proximosAniversarios(dias){const now=new Date(today()+'T00:00:00');const out=[];DB.clientes.forEach(c=>{if(!c.nascimento)return;const p=c.nascimento.split('-');if(p.length<3)return;let nb=new Date(now.getFullYear(),+p[1]-1,+p[2]);if(nb<now)nb=new Date(now.getFullYear()+1,+p[1]-1,+p[2]);const diff=Math.round((nb-now)/864e5);if(diff>=0&&diff<=dias)out.push({c,diff});});return out.sort((a,b)=>a.diff-b.diff);}
 function repetirPedido(cliId){const vs=comprasCliente(cliId);if(!vs.length){toast('Cliente sem compras anteriores','err');return;}const last=vs[vs.length-1];CART=last.itens.map(i=>({produtoId:i.produtoId,nome:i.nome,unit:(prodById(i.produtoId)?.preco)||i.unit,qtd:i.qtd}));PDV_CLIENT=cliId;PDV_PAY='Dinheiro';PDV_DESC=0;PDV_TAXA=0;closeModal();go('vendas');toast('Último pedido carregado no PDV','ok');}
+function recompraHoje(){
+  const hoje=today();
+  return DB.clientes.map(c=>{const prev=previsaoRecompra(c.id);if(!prev)return null;const dias=daysBetween(prev,hoje);
+      if(dias<-1||dias>10)return null; // de 1 dia antes até 10 dias depois da data prevista
+      if(c.lembreteEm&&daysBetween(c.lembreteEm,hoje)<5)return null;
+      if(DB.vendas.some(v=>v.clienteId===c.id&&v.status!=='Cancelado'&&v.data>=prev))return null;
+      return{c,prev,dias,prod:produtoMaisComprado(c.id)||'gás',u:ultimaCompra(c.id)};})
+    .filter(Boolean).sort((a,b)=>b.dias-a.dias);
+}
+function recompraMsg(x){const nome=(x.c.nome||'').split(' ')[0];const link=(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk)?pedirLink():'';
+  return `Olá, ${nome}! 😊 Aqui é do ${DB.config.empresa||'depósito'}. Pela sua última compra, seu ${x.prod} deve estar acabando. Quer que a gente leve agora? 🔥🛵${link?'\n\nPeça rapidinho por aqui: '+link:''}`;}
+function recompraAvisar(id){const c=clienteById(id);if(!c)return;const x=recompraHoje().find(r=>r.c.id===id)||{c,prod:produtoMaisComprado(id)||'gás'};
+  window.open(waLink(c.whatsapp||c.telefone,recompraMsg(x)),'_blank');c.lembreteEm=today();save();if(CURRENT==='dashboard')RENDER.dashboard();}
+function recompraPular(id){const c=clienteById(id);if(!c)return;c.lembreteEm=today();save();if(CURRENT==='dashboard')RENDER.dashboard();}
+function recompraCardHTML(){
+  const l=recompraHoje();if(!l.length)return'';
+  return `<div class="card pad" style="margin-bottom:14px;border:1.5px solid #f5c27a;background:linear-gradient(180deg,#fff8ec,#fff)">
+    <div class="section-title"><h2>🔥 Gás acabando — chame hoje (${l.length})</h2><span class="sub">Calculado pelo intervalo de compra de cada cliente</span></div>
+    ${l.slice(0,8).map(x=>`<div class="stat-line" style="gap:10px;flex-wrap:wrap">
+      <div style="flex:1;min-width:180px"><b>${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">Costuma levar ${esc(x.prod)} · última compra ${fmtDate(x.u)} · ${x.dias>0?'acabou há ~'+x.dias+' dia(s)':x.dias===0?'deve acabar hoje':'deve acabar amanhã'}</div></div>
+      <div style="display:flex;gap:6px">${(x.c.whatsapp||x.c.telefone)?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="recompraAvisar('${x.c.id}')">📲 Chamar</button>`:''}<button class="btn btn-ghost btn-sm" onclick="recompraPular('${x.c.id}')" title="Já falei / pular">✓</button></div></div>`).join('')}
+    ${l.length>8?`<div style="font-size:12px;color:var(--muted);margin-top:6px">+${l.length-8} outros no Radar de Clientes</div>`:''}
+  </div>`;
+}
 function lembreteWa(c){const msg=`Olá, ${c.nome}! 😊 Já faz um tempinho desde sua última compra com a gente. Está precisando de gás? 🔥🛵 É só chamar que entregamos pra você!`;return waLink(c.whatsapp,msg);}
 
 /* ========== RADAR DE CLIENTES ========== */
@@ -2840,7 +2921,7 @@ async function doLogin(){
 }
 function doLoginLocal(){
   const u=$('#lgUser').value.trim().toLowerCase(),p=$('#lgPass').value;
-  const user=DB.usuarios.find(x=>x.login.toLowerCase()===u&&x.senha===p);
+  const user=DB.usuarios.find(x=>x.login.toLowerCase()===u&&senhaConfere(x,p));
   if(!user){toast('Usuário ou senha incorretos','err');return;}
   USER=user;
   $('#userName').textContent=user.nome;$('#userRole').textContent=user.papel;$('#userAv').textContent=initials(user.nome);
@@ -2850,8 +2931,9 @@ function doLoginLocal(){
   CURRENT=first.id;go(first.id);
   setTimeout(syncEntregas,300);
   setTimeout(()=>geoPendentes(false),3000);
-  if(user.senha==='admin'||user.senha==='123')setTimeout(pedirNovaSenha,400);
+  if(senhaPadrao(user))setTimeout(pedirNovaSenha,400);
   else if(syncOn()&&!lojaToken()&&user.papel==='Administrador')setTimeout(perguntarAparelho,400);
+  setTimeout(protegerSenhas,1500);
 }
 function pedirNovaSenha(){
   modal('Crie sua senha 🔒',`<p style="font-size:13.5px;margin-bottom:12px">Por segurança, troque a senha padrão de <b>${esc(USER.nome)}</b> antes de começar.</p>
@@ -2859,7 +2941,7 @@ function pedirNovaSenha(){
    <div class="field"><label>Repita a nova senha</label><input type="password" id="ns2"></div>`,
    `<button class="btn btn-primary btn-sm" onclick="salvarNovaSenha()">Salvar senha</button>`);
 }
-function salvarNovaSenha(){const a=$('#ns1').value,b=$('#ns2').value;if(a.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}if(a!==b){toast('As senhas não conferem','err');return;}if(a==='admin'||a==='123'){toast('Escolha uma senha diferente da padrão','err');return;}const u=DB.usuarios.find(x=>x.id===USER.id);if(u)u.senha=a;USER.senha=a;save();closeModal();toast('Senha salva! Guarde bem.','ok');if(syncOn()&&!lojaToken()&&USER.papel==='Administrador')setTimeout(perguntarAparelho,600);}
+function salvarNovaSenha(){const a=$('#ns1').value,b=$('#ns2').value;if(a.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}if(a!==b){toast('As senhas não conferem','err');return;}if(a==='admin'||a==='123'){toast('Escolha uma senha diferente da padrão','err');return;}const u=DB.usuarios.find(x=>x.id===USER.id);if(u)definirSenha(u,a);if(USER!==u)definirSenha(USER,a);save();closeModal();toast('Senha salva! Guarde bem.','ok');if(syncOn()&&!lojaToken()&&USER.papel==='Administrador')setTimeout(perguntarAparelho,600);}
 function logout(){USER=null;$('#app').style.display='none';$('#login').style.display='flex';$('#lgPass').value='';}
 $('#lgBtn').onclick=doLogin;
 $('#lgPass').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
@@ -2971,6 +3053,7 @@ DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status
 save();
 
 if(syncOn()){const lc=document.getElementById('lgCloud');if(lc)lc.style.display='block';if(DB.config.syncToken)cloudPull();}
+if(!syncOn())protegerSenhas();
 // rotas públicas (#/acompanhar/TOKEN e #/pedir) — NÃO dependem de licença
 window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0||h.indexOf('#/entregador/')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');const rv=document.getElementById('riderView');if(tv||pv||rv){if(tv)tv.remove();if(pv)pv.remove();if(rv)rv.remove();location.reload();}}});
 (function(){
