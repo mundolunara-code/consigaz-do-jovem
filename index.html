@@ -1902,7 +1902,7 @@ function initMapa(){
   if(!window.L){el.innerHTML='<div style="padding:24px;text-align:center;color:var(--muted)">🌐 O mapa precisa de internet para carregar (OpenStreetMap). Verifique a conexão e recarregue.</div>';renderMapPanel();return;}
   if(MAP){try{MAP.remove();}catch(e){}MAP=null;}
   MAP=L.map(el).setView(DB.config.mapCenter,DB.config.mapZoom||12);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',crossOrigin:true,attribution:'© OpenStreetMap, © CARTO'}).addTo(MAP);
+  addBaseLayer(MAP);
   drawAreasLayer();
   if(MAP_TAB==='operacao')layerOperacao();
   else if(MAP_TAB==='calor')layerCalor();
@@ -1910,6 +1910,13 @@ function initMapa(){
   else if(MAP_TAB==='areas')enableDraw();
   renderMapPanel();
   fixMapSize();
+}
+/* ---- fundo do mapa: OpenStreetMap (sem chave), com reserva automática ---- */
+function addBaseLayer(m){
+  const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+  let erros=0,trocou=false;
+  osm.on('tileerror',()=>{erros++;if(erros>=4&&!trocou){trocou=true;try{m.removeLayer(osm);}catch(e){}L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'© Esri, © OpenStreetMap'}).addTo(m);}});
+  osm.addTo(m);return osm;
 }
 function fixMapSize(){
   const run=()=>{if(MAP){try{MAP.invalidateSize(true);}catch(e){}}};
@@ -2082,7 +2089,7 @@ function renderTracking(token){
     </div>
     <p style="opacity:.6;font-size:12px;text-align:center;margin-top:14px">Atualize a página para ver a posição mais recente.</p>
   </div>`;
-  if(window.L){setTimeout(()=>{try{const dest=(c&&c.lat!=null)?[c.lat,c.lng]:DB.config.mapCenter;const m=L.map('trkMap').setView(v.coordEntregador?[v.coordEntregador.lat,v.coordEntregador.lng]:dest,14);L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap, © CARTO'}).addTo(m);if(c&&c.lat!=null)L.marker([c.lat,c.lng]).addTo(m).bindPopup('Destino');if(v.coordEntregador)L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(m).bindPopup('Entregador');}catch(e){}},120);}
+  if(window.L){setTimeout(()=>{try{const dest=(c&&c.lat!=null)?[c.lat,c.lng]:DB.config.mapCenter;const m=L.map('trkMap').setView(v.coordEntregador?[v.coordEntregador.lat,v.coordEntregador.lng]:dest,14);addBaseLayer(m);if(c&&c.lat!=null)L.marker([c.lat,c.lng]).addTo(m).bindPopup('Destino');if(v.coordEntregador)L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(m).bindPopup('Entregador');}catch(e){}},120);}
 }
 
 /* ========== PEDIDO ONLINE (público /pedir) ========== */
