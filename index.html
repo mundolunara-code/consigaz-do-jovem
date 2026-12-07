@@ -2137,18 +2137,19 @@ function printHTML(inner,titulo){
   const doc=`<!doctype html><html><head><meta charset="utf-8"><title>${titulo}</title><style>
     @page{size:${page} auto;margin:2mm}
     *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;font-size:13px;line-height:1.3;font-weight:600;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-family:Arial,Helvetica,sans-serif;color:#000;background:#fff;font-size:14px;line-height:1.3;font-weight:800;-webkit-text-stroke:.35px #000;-webkit-print-color-adjust:exact;print-color-adjust:exact;text-rendering:geometricPrecision}
+    .cupom,.cupom *{color:#000 !important}
     .cupom{width:${largura};margin:0 auto;padding:1mm 0}
-    .c{text-align:center}.r{text-align:right;white-space:nowrap}.b,b{font-weight:800}.sm{font-size:11.5px;font-weight:600}
-    .lg{max-width:44mm;max-height:24mm;object-fit:contain;margin:0 auto 3px;display:block;filter:grayscale(1) contrast(1.6)}
+    .c{text-align:center}.r{text-align:right;white-space:nowrap}.b,b{font-weight:800}.sm{font-size:12.5px;font-weight:800}
+    .lg{max-width:46mm;max-height:26mm;object-fit:contain;margin:0 auto 3px;display:block;image-rendering:pixelated}
     .emp{font-size:16px;font-weight:900;text-align:center;text-transform:uppercase;letter-spacing:.3px}
-    .hr{border-top:1.5px dashed #000;margin:5px 0}.hr2{border-top:2.5px solid #000;margin:6px 0}
+    .hr{border-top:2px dashed #000;margin:5px 0}.hr2{border-top:3px solid #000;margin:6px 0}
     .ped{font-size:20px;font-weight:900;text-align:center;margin-top:2px}
     .tag{text-align:center;font-weight:900;font-size:13px;border:2px solid #000;border-radius:4px;padding:2px 0;margin:4px 0 2px}
     .cli{font-size:16px;font-weight:900}
-    .end{font-size:13px;font-weight:700;margin-top:2px}
+    .end{font-size:14px;font-weight:800;margin-top:2px}
     .ref{font-size:12.5px;font-weight:800;margin-top:2px}
-    table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1.5px 0;font-weight:700}
+    table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1.5px 0;font-weight:800}
     .it td{padding:2px 0}.it .th td{font-size:11px;font-weight:900;border-bottom:1px solid #000}.q{width:9mm;font-weight:900}
     .tot td{font-size:19px;font-weight:900;padding-top:3px}
     .box{border:2px solid #000;text-align:center;font-weight:900;font-size:14px;padding:4px;margin-top:6px}
@@ -2165,6 +2166,10 @@ function printHTML(inner,titulo){
   </body></html>`;
   w.document.open();w.document.write(doc);w.document.close();
 }
+let LOGO_PB=null;
+function logoPretoBranco(){if(LOGO_PB||!LOGO)return LOGO_PB||LOGO;try{const im=new Image();im.src=LOGO;if(!im.complete||!im.naturalWidth)return LOGO;
+  const w=Math.min(400,im.naturalWidth),h=Math.round(im.naturalHeight*w/im.naturalWidth);const cv=document.createElement('canvas');cv.width=w;cv.height=h;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);
+  const d=x.getImageData(0,0,w,h);for(let i=0;i<d.data.length;i+=4){const l=.299*d.data[i]+.587*d.data[i+1]+.114*d.data[i+2];const v=l<150?0:255;d.data[i]=d.data[i+1]=d.data[i+2]=v;d.data[i+3]=255;}x.putImageData(d,0,0);LOGO_PB=cv.toDataURL('image/png');return LOGO_PB;}catch(e){return LOGO;}}
 function imprimirCupom(id){
   const v=DB.vendas.find(x=>x.id===id);if(!v)return;
   const c=clienteById(v.clienteId);const cf=DB.config;const saldo=saldoFiado(v);const sf=statusFiado(v);
@@ -2178,7 +2183,7 @@ function imprimirCupom(id){
   const zap=(cf.whatsappPedidos||cf.telefone||'').replace(/\D/g,'');
   const zapFmt=zap.length>=10?'('+zap.slice(0,2)+') '+zap.slice(2,-4)+'-'+zap.slice(-4):(cf.telefone||'');
   const inner=`
-   ${LOGO?`<img class="lg" src="${LOGO}">`:''}
+   ${LOGO?`<img class="lg" src="${logoPretoBranco()}">`:''}
    <div class="emp">${esc(cf.empresa||'')}</div>
    ${cf.slogan?`<div class="c sm">${esc(cf.slogan)}</div>`:''}
    ${cf.endereco?`<div class="c sm">${esc(cf.endereco)}</div>`:''}
