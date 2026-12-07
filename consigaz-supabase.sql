@@ -66,7 +66,7 @@ begin
   if p_token is null or length(p_token) < 20 then raise exception 'token invalido'; end if;
   select id into v_loja from gas_lojas where token = p_token;
   if v_loja is null then
-    insert into gas_lojas(token, nome, rider_token) values (p_token, p_nome, p_rider_token) returning id into v_loja;
+    return '[]'::jsonb;  -- depósito só é criado pelo envio dos dados (gas_erp_put)
   else
     update gas_lojas set nome = coalesce(p_nome, nome),
       rider_token = case when p_rider_token is not null and length(p_rider_token) >= 20 then p_rider_token else rider_token end
@@ -223,10 +223,12 @@ begin
   if p_token is null or length(p_token) < 20 then raise exception 'token invalido'; end if;
   select id into v_loja from gas_lojas where token = p_token;
   if v_loja is null then
+    if p_base is not null then raise exception 'deposito_removido'; end if;
     insert into gas_lojas(token, nome) values (p_token, p_nome) returning id into v_loja;
   end if;
   select versao into v_atual from gas_erp_dados where loja_id = v_loja for update;
   if v_atual is null then
+    if p_base is not null then raise exception 'deposito_removido'; end if;
     insert into gas_erp_dados(loja_id, versao, dados) values (v_loja, 1, p_dados);
     return jsonb_build_object('ok', true, 'versao', 1);
   end if;

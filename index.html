@@ -2368,6 +2368,7 @@ async function renderTrackingRemote(token,host){
 /* ========== ERP NA NUVEM (todos os aparelhos com os mesmos dados) ========== */
 const CLOUD_VER_KEY='consigaz_cloud_ver', CLOUD_DIRTY_KEY='consigaz_cloud_dirty';
 let CLOUD_BUSY=false, CLOUD_TIMER=null, CLOUD_ERR='', CLOUD_LAST=null, CLOUD_APPLYING=false;
+function cloudDesconectar(){CLOUD_ERR='';delete DB.config.syncToken;delete DB.config.pedidoToken;delete DB.config.pedidoTokenOk;localStorage.setItem(KEY,JSON.stringify(DB));cloudSetVer(0);cloudSetDirty(false);try{localStorage.removeItem(CLOUD_BASE_KEY);}catch(e){}toast('Este aparelho estava num depósito duplicado que foi removido. Conecte-o ao depósito principal.','err');if(USER)setTimeout(perguntarAparelho,800);}
 function cloudVer(){return +(localStorage.getItem(CLOUD_VER_KEY)||0);}
 function cloudSetVer(v){localStorage.setItem(CLOUD_VER_KEY,String(v));}
 function cloudDirty(){return localStorage.getItem(CLOUD_DIRTY_KEY)==='1';}
@@ -2413,7 +2414,7 @@ async function cloudPush(){
       if(r&&r.ok){cloudSetVer(r.versao);cloudSetBase(enviado);if(jeq(enviado,DB))cloudSetDirty(false);CLOUD_ERR='';CLOUD_LAST=new Date();break;}
       if(r&&r.dados){const m=cloudMerge(r.dados,DB);cloudSetBase(r.dados);cloudAplicar(m);cloudSetVer(r.versao);if(USER){buildNav();syncRefreshTelaGeral();}}
     }
-  }catch(e){CLOUD_ERR=e.message||'sem conexão';}
+  }catch(e){CLOUD_ERR=e.message||'sem conexão';if(/deposito_removido/.test(CLOUD_ERR)){cloudDesconectar();}}
   finally{CLOUD_BUSY=false;syncStatusUI();if(cloudDirty()&&!CLOUD_ERR){clearTimeout(CLOUD_TIMER);CLOUD_TIMER=setTimeout(cloudPush,1500);}}
 }
 async function cloudPull(){
