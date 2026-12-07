@@ -2124,8 +2124,8 @@ function renderTracking(token){
    >>> PREENCHA OS 2 VALORES ABAIXO com os dados do Supabase do depósito <<<
    (Supabase > Project Settings > API: Project URL e a chave publishable/anon)
    Enquanto estiverem vazios, o sistema funciona só no aparelho (como antes). */
-const SYNC_SUPABASE_URL = '';
-const SYNC_SUPABASE_KEY = '';
+const SYNC_SUPABASE_URL = 'https://trenaafcxkeotkueihgs.supabase.co';
+const SYNC_SUPABASE_KEY = 'sb_publishable_oWZoKjZq4XZyBen_OE7y4g_SVgBK_G2';
 function syncOn(){return !!(SYNC_SUPABASE_URL&&SYNC_SUPABASE_KEY);}
 async function sbRpc(fn,args){
   const h={'apikey':SYNC_SUPABASE_KEY,'Content-Type':'application/json'};
