@@ -1559,6 +1559,7 @@ RENDER.entregas=function(){
           ${cov&&cov.area?`<div style="font-size:11px;color:${cov.cor};font-weight:600;margin-top:2px">${cov.icon} ${esc(cov.area.nome)}</div>`:''}
           <div style="font-size:11.5px;color:var(--muted);margin-top:4px">${v.itens.map(i=>i.qtd+'x '+i.nome).join(', ')}</div>
           <div style="margin-top:8px"><span class="tag gray">${formaResumo(v)}</span></div>
+          ${v.recebEntregador?`<div style="margin-top:6px;font-size:11.5px;color:#128c43;font-weight:700">💰 ${esc(v.recebEntregador.por||'Entregador')}: ${esc(v.recebEntregador.forma)}${v.recebEntregador.forma!=='Fiado'&&v.recebEntregador.forma!=='Já estava pago'?' '+money(v.recebEntregador.valor):''}${v.recebEntregador.troco?' · troco '+money(v.recebEntregador.troco):''}</div>`:''}
           ${st==='Pedido recebido'||st==='Preparando'?`<select onchange="atribuirEntregador('${v.id}',this.value)" style="width:100%;margin-top:8px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:12px"><option value="">${v.entregador?esc(v.entregador):'Atribuir entregador...'}</option>${ents.map(u=>`<option value="${u.id}" ${v.entregadorId===u.id?'selected':''}>${esc(u.nome)}</option>`).join('')}</select>`:v.entregador?`<div style="font-size:11.5px;color:var(--navy);font-weight:600;margin-top:8px">🛵 ${esc(v.entregador)}</div>`:''}
           <div style="display:flex;gap:6px;margin-top:8px">
             ${st!=='Entregue'?`<button class="btn btn-primary btn-sm" style="flex:1" onclick="avancarEntrega('${v.id}')">${st==='Saiu para entrega'?'Entregue ✓':'Avançar →'}</button>`:'<div style="flex:1;text-align:center;color:var(--green);font-weight:700;font-size:12px">'+ic('check')+' Concluído</div>'}
@@ -2271,6 +2272,7 @@ async function syncEntregas(){
     (r||[]).forEach(x=>{const v=DB.vendas.find(y=>y.id===x.id);if(!v)return;
       if(x.entregador&&!v.entregador){v.entregador=x.entregador;const u=entregadores().find(u=>u.nome===x.entregador);v.entregadorId=u?u.id:null;mudou=true;}
       if((ST_RANK[x.status]||0)>(ST_RANK[v.status]||0)){setStatusPedido(v,x.status);mudou=true;avisos.push('#'+v.numero+' → '+x.status);if(x.status==='Entregue')v.coordEntregador=null;}
+      if(x.receb&&!v.recebAplicado){aplicarRecebEntregador(v,x.receb);mudou=true;avisos.push('#'+v.numero+' recebido: '+x.receb.forma+(x.receb.forma!=='Fiado'&&x.receb.forma!=='Já estava pago'?' '+money(x.receb.valor):''));}
       if(x.lat!=null&&v.status==='Saiu para entrega'){const ts=x.pos_ts?isoLocal(new Date(x.pos_ts))+'T'+new Date(x.pos_ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):today()+'T'+nowTime();
         if(!v.coordEntregador||v.coordEntregador.lat!==x.lat||v.coordEntregador.lng!==x.lng){v.coordEntregador={lat:x.lat,lng:x.lng,ts};mudou=true;}}
       if(!ST_ATIVOS.includes(v.status)&&v.coordEntregador){v.coordEntregador=null;mudou=true;}
@@ -2282,6 +2284,13 @@ async function syncEntregas(){
     syncStatusUI();
   }catch(e){SYNC_ERR=e.message||'sem conexão';syncStatusUI();}
   finally{SYNC_BUSY=false;SYNC_INNER=false;}
+}
+function aplicarRecebEntregador(v,r){
+  const total=+v.total||0;const f=r.forma;
+  if(f==='Fiado'){v.pagamentos=[{forma:'Fiado',valor:total}];}
+  else if(f&&f!=='Já estava pago'){const val=Math.min(+r.valor||0,total);v.pagamentos=[{forma:f,valor:val}];if(total-val>0.009)v.pagamentos.push({forma:'Fiado',valor:Math.round((total-val)*100)/100});}
+  if((v.pagamentos||[]).some(p=>p.forma==='Fiado')&&!v.vencimento)v.vencimento=isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5));
+  v.recebEntregador=r;v.recebAplicado=true;
 }
 function syncRefreshTela(){
   if($('#modalBg')&&$('#modalBg').classList.contains('show'))return;
@@ -2354,16 +2363,50 @@ function rdRender(){
         <div style="margin-top:8px">
         ${!t.entregador?rdBtn('#1e56d6','✋ ACEITAR ENTREGA',`rdAcao('${t.id}','aceitar')`):''}
         ${minha&&t.status!=='Saiu para entrega'?rdBtn('#12307f','🛵 INICIAR ENTREGA',`rdAcao('${t.id}','iniciar')`):''}
-        ${minha&&t.status==='Saiu para entrega'?rdBtn('#128c43','🧭 ABRIR ROTA',`rdRota('${t.id}')`)+(t.telefone?rdBtn('#e08a00','💬 AVISAR CLIENTE',`rdAvisar('${t.id}')`)+`<a href="tel:${esc(t.telefone)}" style="display:block;text-align:center;padding:14px;border-radius:12px;background:#1d3256;color:#fff;font-weight:800;margin-top:8px;text-decoration:none">📞 LIGAR</a>`:'')+rdBtn('#12a150','✅ FINALIZAR ENTREGA',`rdAcao('${t.id}','finalizar')`):''}
+        ${minha&&t.status==='Saiu para entrega'?rdBtn('#128c43','🧭 ABRIR ROTA',`rdRota('${t.id}')`)+(t.telefone?rdBtn('#e08a00','💬 AVISAR CLIENTE',`rdAvisar('${t.id}')`)+`<a href="tel:${esc(t.telefone)}" style="display:block;text-align:center;padding:14px;border-radius:12px;background:#1d3256;color:#fff;font-weight:800;margin-top:8px;text-decoration:none">📞 LIGAR</a>`:'')+rdBtn('#12a150','✅ FINALIZAR E RECEBER',`rdFinalizar('${t.id}')`):''}
         </div></div>`;}).join(''):'<div style="text-align:center;opacity:.7;padding:40px 10px">Nenhuma entrega no momento.<br>A lista atualiza sozinha.</div>'}
   </div>`;
 }
 function rdPosAtual(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude}),()=>res(null),{enableHighAccuracy:true,timeout:8000,maximumAge:20000});});}
-async function rdAcao(id,acao){
-  if(acao==='finalizar'&&!confirm('Confirmar que a entrega foi feita?'))return;
+const RD_FORMAS=['Dinheiro','PIX','Cartão de débito','Cartão de crédito','Gás do Povo','Fiado','Já estava pago'];
+let RD_FIN={id:'',forma:'',valor:0,recebido:''};
+function rdFinalizar(id){const t=RD.lista.find(x=>x.id===id);if(!t)return;
+  let f=(t.pagamento||'').trim();if(!RD_FORMAS.includes(f))f=f==='Cartão na entrega'?'Cartão de débito':'Dinheiro';
+  RD_FIN={id,forma:f,valor:+t.total||0,recebido:''};rdFinRender();}
+function rdFinRender(){const t=RD.lista.find(x=>x.id===RD_FIN.id);if(!t)return;
+  let o=document.getElementById('rdFin');if(!o){o=document.createElement('div');o.id='rdFin';document.body.appendChild(o);}
+  o.style.cssText='position:fixed;inset:0;background:rgba(5,12,25,.92);z-index:10000;overflow:auto;font-family:Inter,sans-serif;color:#fff';
+  const din=RD_FIN.forma==='Dinheiro';const rec=+String(RD_FIN.recebido).replace(',','.')||0;const troco=din&&rec>RD_FIN.valor?rec-RD_FIN.valor:0;
+  const parcial=!['Fiado','Já estava pago'].includes(RD_FIN.forma)&&RD_FIN.valor<(+t.total||0)-0.009;
+  o.innerHTML=`<div style="max-width:480px;margin:0 auto;padding:20px 16px 40px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">💰 Recebimento #${t.numero}</b><button onclick="rdFinFechar()" style="background:#1d3256;color:#fff;border:0;border-radius:10px;padding:8px 12px;font-weight:700">Voltar</button></div>
+    <div style="margin:10px 0 14px;opacity:.85">${esc(t.cliente||'')} · Total do pedido <b>${money(+t.total||0)}</b></div>
+    <div style="font-weight:800;margin-bottom:8px">Como o cliente pagou?</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${RD_FORMAS.map(f=>`<button onclick="rdFinForma('${f}')" style="padding:14px 8px;border-radius:12px;border:2px solid ${RD_FIN.forma===f?'#12a150':'#2a3d5e'};background:${RD_FIN.forma===f?'#12a150':'#12233d'};color:#fff;font-weight:800;font-size:14px">${f}</button>`).join('')}</div>
+    ${!['Fiado','Já estava pago'].includes(RD_FIN.forma)?`<div style="font-weight:800;margin:16px 0 6px">Valor pago no ${esc(RD_FIN.forma)}</div>
+      <input id="rdfVal" type="number" inputmode="decimal" value="${RD_FIN.valor}" oninput="RD_FIN.valor=+this.value||0;rdFinParcial();rdFinTroco()" style="width:100%;padding:14px;border-radius:12px;border:0;font-size:18px;color:#0f1a3a;box-sizing:border-box">
+      <div id="rdfParc" style="margin-top:8px;padding:10px;border-radius:10px;background:#e08a00;font-weight:700;font-size:13px;display:${parcial?'block':'none'}">${parcial?`Faltam ${money((+t.total||0)-RD_FIN.valor)} — vai ficar no FIADO do cliente`:''}</div>`:''}
+    ${din?`<div style="font-weight:800;margin:16px 0 6px">Quanto o cliente te deu? (pra calcular o troco)</div>
+      <input id="rdfRec" type="number" inputmode="decimal" value="${esc(String(RD_FIN.recebido))}" placeholder="Ex.: 150" oninput="RD_FIN.recebido=this.value;rdFinTroco()" style="width:100%;padding:14px;border-radius:12px;border:0;font-size:18px;color:#0f1a3a;box-sizing:border-box">
+      <div id="rdfTroco" style="margin-top:10px;font-size:20px;font-weight:900;color:#5ee08f">${troco>0?'Troco: '+money(troco):''}</div>`:''}
+    ${RD_FIN.forma==='Fiado'?`<div style="margin-top:14px;padding:10px;border-radius:10px;background:#e08a00;font-weight:700;font-size:13px">O valor todo vai pro FIADO do cliente.</div>`:''}
+    <button id="rdfOk" onclick="rdFinConfirmar()" style="display:block;width:100%;margin-top:20px;padding:17px;border-radius:12px;border:0;background:#12a150;color:#fff;font-weight:900;font-size:17px">✅ CONFIRMAR ENTREGA</button>
+  </div>`;}
+function rdFinParcial(){const el=document.getElementById('rdfParc');const t=RD.lista.find(x=>x.id===RD_FIN.id);if(!el||!t)return;const falta=(+t.total||0)-RD_FIN.valor;if(falta>0.009){el.style.display='block';el.textContent='Faltam '+money(falta)+' — vai ficar no FIADO do cliente';}else el.style.display='none';}
+function rdFinTroco(){const el=document.getElementById('rdfTroco');if(!el)return;const rec=+String(RD_FIN.recebido).replace(',','.')||0;const tr=rec>RD_FIN.valor?rec-RD_FIN.valor:0;el.textContent=tr>0?'Troco: '+money(tr):(rec&&rec<RD_FIN.valor?'Faltam '+money(RD_FIN.valor-rec):'');}
+function rdFinForma(f){const t=RD.lista.find(x=>x.id===RD_FIN.id);RD_FIN.forma=f;RD_FIN.valor=+(t&&t.total)||0;RD_FIN.recebido='';rdFinRender();}
+function rdFinFechar(){const o=document.getElementById('rdFin');if(o)o.remove();}
+async function rdFinConfirmar(){const t=RD.lista.find(x=>x.id===RD_FIN.id);if(!t)return;
+  const v=document.getElementById('rdfVal');if(v)RD_FIN.valor=+v.value||0;
+  const total=+t.total||0;const f=RD_FIN.forma;const rec=+String(RD_FIN.recebido).replace(',','.')||0;
+  const info={forma:f,valor:['Fiado','Já estava pago'].includes(f)?(f==='Fiado'?0:total):Math.min(RD_FIN.valor,total),total};
+  if(f==='Dinheiro'&&rec>0){info.recebido=rec;info.troco=Math.max(0,rec-info.valor);}
+  const b=document.getElementById('rdfOk');if(b){b.disabled=true;b.textContent='Enviando...';}
+  await rdAcao(t.id,'finalizar',info);rdFinFechar();}
+async function rdAcao(id,acao,info){
   try{
     let p=null;if(acao==='iniciar'){p=await rdPosAtual();if(p){RD.pos=p;}}
-    await sbRpc('gas_rider_acao',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin,p_id:id,p_acao:acao,p_lat:p?p.lat:null,p_lng:p?p.lng:null});
+    await sbRpc('gas_rider_acao',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin,p_id:id,p_acao:acao,p_lat:p?p.lat:null,p_lng:p?p.lng:null,...(info?{p_info:info}:{})});
     if(p){RD.lastSend=Date.now();RD.sentAt=nowTime();}
     if(acao==='iniciar'&&!p)RD.gpsErr='Ative a localização do celular e permita para este site';
     await rdRefresh();

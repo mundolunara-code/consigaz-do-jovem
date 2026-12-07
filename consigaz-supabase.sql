@@ -41,6 +41,7 @@ create table if not exists public.gas_entregas (
   lng         double precision,
   pos_ts      timestamptz,
   atualizado  timestamptz not null default now(),
+  receb       jsonb,
   primary key (loja_id, id)
 );
 
@@ -113,7 +114,7 @@ begin
     and atualizado < now() - interval '3 days';
 
   select coalesce(jsonb_agg(jsonb_build_object('id', id, 'status', status, 'entregador', entregador,
-           'lat', lat, 'lng', lng, 'pos_ts', pos_ts, 'track_token', track_token)), '[]'::jsonb)
+           'lat', lat, 'lng', lng, 'pos_ts', pos_ts, 'track_token', track_token, 'receb', receb)), '[]'::jsonb)
     into r from gas_entregas where loja_id = v_loja and atualizado > now() - interval '2 days';
   return r;
 end $$;
@@ -139,7 +140,7 @@ begin
 end $$;
 
 create or replace function public.gas_rider_acao(p_token text, p_login text, p_pin text, p_id text,
-  p_acao text, p_lat double precision default null, p_lng double precision default null)
+  p_acao text, p_lat double precision default null, p_lng double precision default null, p_info jsonb default null)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare a record; t gas_entregas;
 begin
@@ -161,7 +162,8 @@ begin
     update gas_entregas set lat = p_lat, lng = p_lng, pos_ts = now()
       where loja_id = a.loja_id and id = p_id and status = 'Saiu para entrega';
   elsif p_acao = 'finalizar' then
-    update gas_entregas set status = 'Entregue', lat = null, lng = null, atualizado = now()
+    update gas_entregas set status = 'Entregue', lat = null, lng = null, atualizado = now(),
+      receb = case when p_info is not null then p_info || jsonb_build_object('por', a.nome, 'ts', to_char(now() at time zone 'America/Sao_Paulo','YYYY-MM-DD"T"HH24:MI')) else receb end
       where loja_id = a.loja_id and id = p_id and status <> 'Cancelado';
   else raise exception 'acao invalida'; end if;
   return jsonb_build_object('ok', true);
@@ -180,11 +182,11 @@ $$;
 revoke all on function public.gas_sync(text,text,jsonb,jsonb,text) from public;
 revoke all on function public.gas_rider_auth(text,text,text) from public, anon, authenticated;
 revoke all on function public.gas_rider_list(text,text,text) from public;
-revoke all on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision) from public;
+revoke all on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision,jsonb) from public;
 revoke all on function public.gas_track(text) from public;
 grant execute on function public.gas_sync(text,text,jsonb,jsonb,text) to anon, authenticated;
 grant execute on function public.gas_rider_list(text,text,text) to anon, authenticated;
-grant execute on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision) to anon, authenticated;
+grant execute on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision,jsonb) to anon, authenticated;
 grant execute on function public.gas_track(text) to anon, authenticated;
 
 -- ============================================================
