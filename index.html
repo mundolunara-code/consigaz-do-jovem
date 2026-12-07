@@ -1207,6 +1207,8 @@ function formCliente(id,cb){
      <div class="field"><label>Latitude</label><input id="f_lat" value="${c.lat!=null?c.lat:''}" placeholder="-22.9..."></div>
      <div class="field"><label>Longitude</label><input id="f_lng" value="${c.lng!=null?c.lng:''}" placeholder="-43.6..."></div>
      <div class="field full"><button type="button" class="btn btn-ghost btn-sm" id="btnGeo">📍 Localizar no mapa pelo endereço</button> <span id="covNote" style="margin-left:8px"></span></div>
+     <div class="field"><label>🔥 Gás dura quantos dias? (vazio = automático)</label><input type="number" id="f_dur" value="${c.duracaoGas||''}" placeholder="${(()=>{const iv=id?intervaloMedioDias(id):null;return iv?'automático: ~'+iv+' dias':'automático';})()}"></div>
+     <div class="field"><label style="display:flex;align-items:center;gap:8px;margin-top:22px"><input type="checkbox" id="f_semlemb" ${c.semLembrete?'checked':''} style="width:auto"> Não mandar lembrete de gás</label></div>
      <div class="field full"><label>Observações</label><textarea id="f_obs">${esc(c.obs)}</textarea></div>
    </div>`,
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="saveCli">Salvar cliente</button>`);
@@ -1218,7 +1220,7 @@ function formCliente(id,cb){
   $('#saveCli').onclick=()=>{
     const nome=$('#f_nome').value.trim();if(!nome){toast('Informe o nome','err');return;}
     const lat=parseFloat($('#f_lat').value),lng=parseFloat($('#f_lng').value);
-    const data={nome,cpf:$('#f_cpf').value,nascimento:$('#f_nasc').value,telefone:$('#f_tel').value,whatsapp:$('#f_wa').value,cep:$('#f_cep').value,endereco:$('#f_end').value,numero:$('#f_num').value,complemento:$('#f_comp').value,bairro:$('#f_bairro').value,cidade:$('#f_cidade').value,estado:$('#f_uf').value,origem:$('#f_origem').value,referencia:$('#f_ref').value,lat:isNaN(lat)?null:lat,lng:isNaN(lng)?null:lng,obs:$('#f_obs').value};
+    const data={nome,cpf:$('#f_cpf').value,nascimento:$('#f_nasc').value,telefone:$('#f_tel').value,whatsapp:$('#f_wa').value,cep:$('#f_cep').value,endereco:$('#f_end').value,numero:$('#f_num').value,complemento:$('#f_comp').value,bairro:$('#f_bairro').value,cidade:$('#f_cidade').value,estado:$('#f_uf').value,origem:$('#f_origem').value,referencia:$('#f_ref').value,lat:isNaN(lat)?null:lat,lng:isNaN(lng)?null:lng,obs:$('#f_obs').value,duracaoGas:+$('#f_dur').value||0,semLembrete:$('#f_semlemb').checked};
     let saved;
     const endMudou=id&&(['endereco','numero','bairro','cidade','cep'].some(k=>(c[k]||'')!==(data[k]||'')));
     if(endMudou&&c.lat!=null&&$('#f_lat').value===String(c.lat)){data.lat=null;data.lng=null;}
@@ -1907,6 +1909,11 @@ RENDER.config=function(){
        ${syncOn()&&lojaToken()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
        <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
+     </div>
+     <div class="card pad">
+       <div class="section-title"><h2>🔥 Lembrete de gás acabando</h2></div>
+       <p style="font-size:12px;color:var(--muted);margin-bottom:8px">${recompraCfg().ativo?`Ligado · avisa ${recompraCfg().antes} dia(s) antes · não repete por ${recompraCfg().repetir} dias`:'Desligado'}</p>
+       <button class="btn btn-primary btn-sm btn-block" onclick="recompraConfig()">⚙️ Configurar lembretes e mensagem</button>
      </div>
      <div class="card pad">
        <div class="section-title"><h2>🎁 Promoções do link de pedido</h2></div>
@@ -2864,28 +2871,48 @@ function ticketMedioCliente(cliId){const vs=comprasCliente(cliId);return vs.leng
 function aniversariantesHoje(){const t=today().slice(5);return DB.clientes.filter(c=>c.nascimento&&c.nascimento.slice(5)===t);}
 function proximosAniversarios(dias){const now=new Date(today()+'T00:00:00');const out=[];DB.clientes.forEach(c=>{if(!c.nascimento)return;const p=c.nascimento.split('-');if(p.length<3)return;let nb=new Date(now.getFullYear(),+p[1]-1,+p[2]);if(nb<now)nb=new Date(now.getFullYear()+1,+p[1]-1,+p[2]);const diff=Math.round((nb-now)/864e5);if(diff>=0&&diff<=dias)out.push({c,diff});});return out.sort((a,b)=>a.diff-b.diff);}
 function repetirPedido(cliId){const vs=comprasCliente(cliId);if(!vs.length){toast('Cliente sem compras anteriores','err');return;}const last=vs[vs.length-1];CART=last.itens.map(i=>({produtoId:i.produtoId,nome:i.nome,unit:(prodById(i.produtoId)?.preco)||i.unit,qtd:i.qtd}));PDV_CLIENT=cliId;PDV_PAY='Dinheiro';PDV_DESC=0;PDV_TAXA=0;closeModal();go('vendas');toast('Último pedido carregado no PDV','ok');}
+const RECOMPRA_MSG_PADRAO='Olá, {NOME}! 😊 Aqui é do {EMPRESA}. Pela sua última compra, seu {PRODUTO} deve estar acabando. Quer que a gente leve agora? 🔥🛵{LINK}';
+function recompraCfg(){const r=DB.config.recompra||{};return{ativo:r.ativo!==false,antes:r.antes!=null?+r.antes:2,depois:r.depois!=null?+r.depois:10,repetir:r.repetir!=null?+r.repetir:5,duracaoPadrao:r.duracaoPadrao!=null?+r.duracaoPadrao:30,msg:r.msg||RECOMPRA_MSG_PADRAO};}
+function previsaoCliente(c){const u=ultimaCompra(c.id);if(!u)return null;let dur=+c.duracaoGas||0,fonte='manual';
+  if(!dur){const iv=intervaloMedioDias(c.id);if(iv){dur=iv;fonte='histórico';}else{dur=recompraCfg().duracaoPadrao;fonte='padrão';}}
+  if(!dur)return null;const d=new Date(u+'T12:00:00');d.setDate(d.getDate()+dur);return{prev:isoLocal(d),dur,fonte,u};}
 function recompraHoje(){
-  const hoje=today();
-  return DB.clientes.map(c=>{const prev=previsaoRecompra(c.id);if(!prev)return null;const dias=daysBetween(prev,hoje);
-      if(dias<-1||dias>10)return null; // de 1 dia antes até 10 dias depois da data prevista
-      if(c.lembreteEm&&daysBetween(c.lembreteEm,hoje)<5)return null;
-      if(DB.vendas.some(v=>v.clienteId===c.id&&v.status!=='Cancelado'&&v.data>=prev))return null;
-      return{c,prev,dias,prod:produtoMaisComprado(c.id)||'gás',u:ultimaCompra(c.id)};})
+  const cfg=recompraCfg();if(!cfg.ativo)return[];const hoje=today();
+  return DB.clientes.map(c=>{if(c.semLembrete||!(c.whatsapp||c.telefone))return null;const p=previsaoCliente(c);if(!p)return null;
+      const dias=daysBetween(p.prev,hoje);if(dias<-cfg.antes||dias>cfg.depois)return null;
+      if(c.lembreteEm&&daysBetween(c.lembreteEm,hoje)<cfg.repetir)return null;
+      return{c,prev:p.prev,dias,dur:p.dur,fonte:p.fonte,prod:produtoMaisComprado(c.id)||'gás',u:p.u};})
     .filter(Boolean).sort((a,b)=>b.dias-a.dias);
 }
-function recompraMsg(x){const nome=(x.c.nome||'').split(' ')[0];const link=(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk)?pedirLink():'';
-  return `Olá, ${nome}! 😊 Aqui é do ${DB.config.empresa||'depósito'}. Pela sua última compra, seu ${x.prod} deve estar acabando. Quer que a gente leve agora? 🔥🛵${link?'\n\nPeça rapidinho por aqui: '+link:''}`;}
-function recompraAvisar(id){const c=clienteById(id);if(!c)return;const x=recompraHoje().find(r=>r.c.id===id)||{c,prod:produtoMaisComprado(id)||'gás'};
-  window.open(waLink(c.whatsapp||c.telefone,recompraMsg(x)),'_blank');c.lembreteEm=today();save();if(CURRENT==='dashboard')RENDER.dashboard();}
+function recompraMsg(x){const cfg=recompraCfg();const nome=(x.c.nome||'').split(' ')[0];const link=(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk)?pedirLink():'';
+  const diasTxt=x.dias>0?'há '+x.dias+' dia(s)':x.dias===0?'hoje':'em '+(-x.dias)+' dia(s)';
+  return cfg.msg.replace(/{NOME}/g,nome).replace(/{EMPRESA}/g,DB.config.empresa||'depósito').replace(/{PRODUTO}/g,x.prod).replace(/{DIAS}/g,diasTxt).replace(/{LINK}/g,link?'\n\nPeça rapidinho por aqui: '+link:'');}
+function recompraAvisar(id){const c=clienteById(id);if(!c)return;const x=recompraHoje().find(r=>r.c.id===id)||(()=>{const p=previsaoCliente(c)||{};return{c,prod:produtoMaisComprado(id)||'gás',dias:p.prev?daysBetween(p.prev,today()):0};})();
+  window.open(waLink(c.whatsapp||c.telefone,recompraMsg(x)),'_blank');c.lembreteEm=today();c.lembretes=[...(c.lembretes||[]),today()].slice(-10);save();if(CURRENT==='dashboard')RENDER.dashboard();}
 function recompraPular(id){const c=clienteById(id);if(!c)return;c.lembreteEm=today();save();if(CURRENT==='dashboard')RENDER.dashboard();}
+function recompraConfig(){const c=recompraCfg();
+  const proximos=DB.clientes.map(cl=>{const p=previsaoCliente(cl);return p&&!cl.semLembrete?{cl,...p,d:daysBetween(today(),p.prev)}:null;}).filter(x=>x&&x.d>=-c.depois&&x.d<=7).sort((a,b)=>a.d-b.d);
+  modal('🔥 Lembrete de gás acabando',`
+   <label style="display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:10px"><input type="checkbox" id="rc_ativo" ${c.ativo?'checked':''} style="width:auto"> Mostrar lembretes no Dashboard</label>
+   <div class="form-grid">
+     <div class="field"><label>Avisar quantos dias ANTES de acabar</label><input type="number" id="rc_antes" value="${c.antes}" min="0"></div>
+     <div class="field"><label>Continuar lembrando até quantos dias DEPOIS</label><input type="number" id="rc_depois" value="${c.depois}" min="0"></div>
+     <div class="field"><label>Não repetir pro mesmo cliente por (dias)</label><input type="number" id="rc_rep" value="${c.repetir}" min="1"></div>
+     <div class="field"><label>Duração padrão do gás (dias) — cliente com 1 compra só</label><input type="number" id="rc_dur" value="${c.duracaoPadrao}" min="0"></div>
+     <div class="field full"><label>Mensagem (use {NOME} {PRODUTO} {DIAS} {EMPRESA} {LINK})</label><textarea id="rc_msg" rows="4">${esc(c.msg)}</textarea><button class="btn btn-ghost btn-sm" style="margin-top:6px" onclick="$('#rc_msg').value=RECOMPRA_MSG_PADRAO">Voltar mensagem padrão</button></div>
+   </div>
+   <div style="font-weight:700;font-size:13px;margin:10px 0 6px">📅 Próximos 7 dias (${proximos.length})</div>
+   ${proximos.slice(0,15).map(x=>`<div class="stat-line"><span><b>${esc(x.cl.nome)}</b> <span style="font-size:11.5px;color:var(--muted)">· acaba ${x.d<0?'há '+(-x.d)+' dia(s)':x.d===0?'hoje':'em '+x.d+' dia(s)'} (${fmtDate(x.prev)}) · dura ~${x.dur} dias (${x.fonte})${x.cl.lembreteEm?' · último aviso '+fmtDate(x.cl.lembreteEm):''}</span></span><button class="btn btn-ghost btn-sm" onclick="closeModal();formCliente('${x.cl.id}')">✏️</button></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Ninguém nos próximos dias.</p>'}`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="recompraConfigSalvar()">Salvar</button>`,true);}
+function recompraConfigSalvar(){DB.config.recompra={ativo:$('#rc_ativo').checked,antes:Math.max(0,+$('#rc_antes').value||0),depois:Math.max(0,+$('#rc_depois').value||0),repetir:Math.max(1,+$('#rc_rep').value||1),duracaoPadrao:Math.max(0,+$('#rc_dur').value||0),msg:$('#rc_msg').value.trim()||RECOMPRA_MSG_PADRAO};save();closeModal();toast('Lembretes configurados','ok');if(RENDER[CURRENT])RENDER[CURRENT]();}
 function recompraCardHTML(){
   const l=recompraHoje();if(!l.length)return'';
   return `<div class="card pad" style="margin-bottom:14px;border:1.5px solid #f5c27a;background:linear-gradient(180deg,#fff8ec,#fff)">
-    <div class="section-title"><h2>🔥 Gás acabando — chame hoje (${l.length})</h2><span class="sub">Calculado pelo intervalo de compra de cada cliente</span></div>
+    <div class="section-title"><h2>🔥 Gás acabando — chame hoje (${l.length})</h2><button class="btn btn-ghost btn-sm" onclick="recompraConfig()">⚙️ Configurar</button></div>
     ${l.slice(0,8).map(x=>`<div class="stat-line" style="gap:10px;flex-wrap:wrap">
-      <div style="flex:1;min-width:180px"><b>${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">Costuma levar ${esc(x.prod)} · última compra ${fmtDate(x.u)} · ${x.dias>0?'acabou há ~'+x.dias+' dia(s)':x.dias===0?'deve acabar hoje':'deve acabar amanhã'}</div></div>
+      <div style="flex:1;min-width:180px"><b>${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">Costuma levar ${esc(x.prod)} · última compra ${fmtDate(x.u)} · ${x.dias>0?'acabou há ~'+x.dias+' dia(s)':x.dias===0?'deve acabar hoje':'deve acabar em '+(-x.dias)+' dia(s)'} · dura ~${x.dur} dias${x.c.lembreteEm?' · último aviso '+fmtDate(x.c.lembreteEm):''}</div></div>
       <div style="display:flex;gap:6px">${(x.c.whatsapp||x.c.telefone)?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="recompraAvisar('${x.c.id}')">📲 Chamar</button>`:''}<button class="btn btn-ghost btn-sm" onclick="recompraPular('${x.c.id}')" title="Já falei / pular">✓</button></div></div>`).join('')}
-    ${l.length>8?`<div style="font-size:12px;color:var(--muted);margin-top:6px">+${l.length-8} outros no Radar de Clientes</div>`:''}
+    ${l.length>8?`<div style="font-size:12px;color:var(--muted);margin-top:6px">+${l.length-8} outros — <a href="javascript:void(0)" onclick="recompraConfig()">ver todos</a></div>`:''}
   </div>`;
 }
 function lembreteWa(c){const msg=`Olá, ${c.nome}! 😊 Já faz um tempinho desde sua última compra com a gente. Está precisando de gás? 🔥🛵 É só chamar que entregamos pra você!`;return waLink(c.whatsapp,msg);}
