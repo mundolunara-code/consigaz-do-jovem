@@ -2101,7 +2101,7 @@ let MAP_VIEW=null, MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], D
 RENDER.mapa=function(){
   setTimeout(()=>geoPendentes(false),400);
   setTimeout(areasReaisAuto,800);
-  const tabs=[['operacao','Operação'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
+  const tabs=[['operacao','Operação'],['ruas','Ruas'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
   $('#content').innerHTML=`
    <div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${tabs.map(([k,l])=>`<button class="${MAP_TAB===k?'active':''}" onclick="mapTab('${k}')">${l}</button>`).join('')}</div>
    <div class="mapa-wrap"><div id="mapCanvas" class="mapa-canvas"></div><div id="mapPanel" class="mapa-panel"></div></div>`;
@@ -2119,6 +2119,7 @@ function initMapa(){
   else if(MAP_TAB==='calor')layerCalor();
   else if(MAP_TAB==='comercial'||MAP_TAB==='radar')layerClientes();
   else if(MAP_TAB==='areas')enableDraw();
+  else if(MAP_TAB==='ruas')layerRuas();
   renderMapPanel();
   fixMapSize();
 }
@@ -2169,6 +2170,65 @@ function layerOperacao(){
     if(v.coordEntregador){L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(MAP).bindPopup(`🟢 ${esc(v.entregador||'Entregador')}<br>Pedido #${v.numero} · a caminho`);}
   });
 }
+/* ---- RUAS: onde entregamos x onde ainda não ---- */
+let RUAS={chave:'',ruas:[],carregando:false,erro:'',area:'',filtro:''};
+function normRua(t){return (t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[.,]/g,' ')
+  .replace(/^\s*(rua|r|avenida|av|travessa|tv|trav|estrada|estr|est|alameda|al|praca|pc|pca|largo|lg|rodovia|rod|beco|via|caminho|servidao|vila|vl|ladeira|ld)\s+/,'')
+  .replace(/\b(dr|doutor|prof|professor|gen|general|cel|coronel|sen|senador|dep|deputado|pres|presidente|sto|santo|sta|santa|sao|s)\b/g,'').replace(/\b(d[aeo]s?)\b/g,'').replace(/\s+/g,' ').trim();}
+function ruasEntregues(){const m={};
+  DB.vendas.forEach(v=>{if(v.status==='Cancelado')return;const c=clienteById(v.clienteId);const rua=c?c.endereco:(v.endereco||'').split(',')[0];const k=normRua(rua);if(!k)return;
+    m[k]=m[k]||{pedidos:0,clientes:new Set(),nome:rua};m[k].pedidos++;if(c)m[k].clientes.add(c.id);});
+  return m;}
+function ruasPoligono(){const a=(DB.areas||[]).find(x=>x.id===RUAS.area);
+  if(a&&a.poligono&&a.poligono.length>=3&&!areaEhExemplo(a))return{tipo:'poly',pts:simplificarAnel(a.poligono,70),nome:a.nome};
+  if(!MAP)return null;const b=MAP.getBounds();return{tipo:'bbox',b:[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()],nome:'área visível do mapa'};}
+async function ruasCarregar(){
+  const g=ruasPoligono();if(!g){toast('Abra o mapa primeiro','err');return;}
+  if(g.tipo==='bbox'&&((g.b[2]-g.b[0])>0.06||(g.b[3]-g.b[1])>0.06)){toast('Dê mais zoom no mapa (área muito grande) ou escolha uma área desenhada','err');return;}
+  const filtro=g.tipo==='poly'?`(poly:"${g.pts.map(p=>p[0].toFixed(5)+' '+p[1].toFixed(5)).join(' ')}")`:`(${g.b.map(x=>x.toFixed(5)).join(',')})`;
+  const q=`[out:json][timeout:40];way["highway"~"^(residential|living_street|unclassified|tertiary|secondary|primary|pedestrian|service)$"]["name"]${filtro};out tags geom;`;
+  RUAS.carregando=true;RUAS.erro='';renderMapPanel();
+  try{
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});
+    if(!r.ok)throw new Error('servidor de mapas ocupado ('+r.status+')');
+    const j=await r.json();const por={};
+    (j.elements||[]).forEach(w=>{const nome=w.tags&&w.tags.name;if(!nome||!w.geometry)return;const k=normRua(nome);if(!k)return;(por[k]=por[k]||{nome,k,linhas:[]}).linhas.push(w.geometry.map(p=>[p.lat,p.lon]));});
+    RUAS.ruas=Object.values(por);RUAS.chave=g.nome;
+    if(!RUAS.ruas.length)RUAS.erro='Nenhuma rua com nome encontrada nessa área.';
+  }catch(e){RUAS.erro='Não consegui carregar as ruas: '+e.message+'. Tente de novo em 1 minuto.';}
+  RUAS.carregando=false;if(CURRENT==='mapa'&&MAP_TAB==='ruas')RENDER.mapa();}
+function ruasResumo(){const ent=ruasEntregues();const com=[],sem=[];RUAS.ruas.forEach(r=>{const e=ent[r.k];if(e)com.push({...r,pedidos:e.pedidos,clientes:e.clientes.size});else sem.push(r);});
+  com.sort((a,b)=>b.pedidos-a.pedidos);sem.sort((a,b)=>a.nome.localeCompare(b.nome));return{com,sem};}
+function layerRuas(){
+  if(!RUAS.ruas.length)return;const {com,sem}=ruasResumo();const grp=L.featureGroup();
+  sem.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#e01e26',weight:4,opacity:.75}).addTo(grp).bindPopup(`<b>${esc(r.nome)}</b><br>🔴 Ainda não entregamos`)));
+  com.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#12a150',weight:6,opacity:.9}).addTo(grp).bindPopup(`<b>${esc(r.nome)}</b><br>🟢 ${r.pedidos} pedido(s) · ${r.clientes} cliente(s)`)));
+  grp.addTo(MAP);
+  DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const n=DB.vendas.filter(v=>v.clienteId===c.id&&v.status!=='Cancelado').length;if(!n)return;L.circleMarker(ll,{radius:5,color:'#fff',weight:2,fillColor:'#12307f',fillOpacity:1}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(c.endereco||'')}<br>${n} pedido(s)`);});
+  if(RUAS._fit!==RUAS.chave){try{MAP.fitBounds(grp.getBounds(),{padding:[20,20]});}catch(e){}RUAS._fit=RUAS.chave;}
+}
+function ruaFoco(nome){const r=RUAS.ruas.find(x=>x.nome===nome);if(!r||!MAP)return;try{MAP.fitBounds(L.featureGroup(r.linhas.map(l=>L.polyline(l))).getBounds(),{maxZoom:17,padding:[30,30]});}catch(e){}}
+function ruasCopiar(){const {sem}=ruasResumo();copiarTexto('Ruas sem entrega — '+RUAS.chave+'\n'+sem.map(r=>'• '+r.nome).join('\n'));}
+function ruasPainelHTML(){
+  const opts=(DB.areas||[]).filter(a=>a.poligono&&a.poligono.length>=3&&!areaEhExemplo(a));
+  let h=`<div class="card pad"><div class="section-title"><h2>🛣️ Ruas: onde entregamos</h2></div>
+    <div class="field"><label>Área</label><select onchange="RUAS.area=this.value" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"><option value="">Área visível do mapa (dê zoom no bairro)</option>${opts.map(a=>`<option value="${a.id}" ${RUAS.area===a.id?'selected':''}>${esc(a.nome)}</option>`).join('')}</select></div>
+    <button class="btn btn-primary btn-sm btn-block" ${RUAS.carregando?'disabled':''} onclick="ruasCarregar()">${RUAS.carregando?'Carregando ruas...':'🛣️ Carregar ruas'}</button>
+    ${RUAS.erro?`<div style="font-size:12px;color:var(--red);margin-top:8px">${esc(RUAS.erro)}</div>`:''}</div>`;
+  if(!RUAS.ruas.length)return h+`<div class="card pad" style="font-size:12.5px;color:var(--muted)">Escolha uma área (ou dê zoom num bairro) e toque em <b>Carregar ruas</b>. As ruas com entrega ficam <b style="color:#12a150">verdes</b> e as sem entrega <b style="color:#e01e26">vermelhas</b>.</div>`;
+  const {com,sem}=ruasResumo();const tot=com.length+sem.length;const pct=tot?Math.round(com.length/tot*100):0;
+  const f=(RUAS.filtro||'').toLowerCase();
+  h+=`<div class="card pad"><b style="font-size:13px">${esc(RUAS.chave)}</b>
+    <div class="stat-line"><span>🛣️ Ruas na área</span><b>${tot}</b></div>
+    <div class="stat-line"><span>🟢 Já entregamos</span><b>${com.length} (${pct}%)</b></div>
+    <div class="stat-line"><span>🔴 Ainda não</span><b>${sem.length}</b></div>
+    <div style="height:8px;border-radius:6px;background:#fdeaea;overflow:hidden;margin-top:6px"><div style="height:100%;width:${pct}%;background:#12a150"></div></div></div>
+   <div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px;color:var(--red)">🔴 Ruas sem entrega (${sem.length})</b><button class="btn btn-ghost btn-sm" onclick="ruasCopiar()">Copiar lista</button></div>
+     <input placeholder="Filtrar rua..." value="${esc(RUAS.filtro)}" oninput="RUAS.filtro=this.value;const l=document.getElementById('ruasSemLista');if(l)l.innerHTML=ruasSemHTML();" style="width:100%;margin:8px 0;padding:8px;border:1.5px solid var(--line);border-radius:8px;box-sizing:border-box">
+     <div id="ruasSemLista" style="max-height:260px;overflow:auto">${ruasSemHTML()}</div></div>
+   <div class="card pad"><b style="font-size:13px;color:#12a150">🟢 Ruas que mais pedem</b>${com.slice(0,10).map(r=>`<div class="stat-line" style="cursor:pointer" onclick="ruaFoco('${esc(r.nome).replace(/'/g,'&#39;')}')"><span>${esc(r.nome)}</span><b>${r.pedidos} ped. · ${r.clientes} cli.</b></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma ainda.</p>'}</div>`;
+  return h;}
+function ruasSemHTML(){const {sem}=ruasResumo();const f=(RUAS.filtro||'').toLowerCase();return sem.filter(r=>!f||r.nome.toLowerCase().includes(f)).map(r=>`<div class="stat-line" style="cursor:pointer;padding:6px 0" onclick="ruaFoco('${esc(r.nome).replace(/'/g,'&#39;')}')"><span style="font-size:12.5px">${esc(r.nome)}</span><span style="font-size:11px;color:var(--blue)">ver ›</span></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma 🎉</p>';}
 function layerCalor(){const pts=[];DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const n=DB.vendas.filter(v=>v.clienteId===c.id&&v.status!=='Cancelado').length;if(n>0)pts.push([ll[0],ll[1],Math.min(1,n/6)]);});if(L.heatLayer&&pts.length)L.heatLayer(pts,{radius:35,blur:22,maxZoom:15}).addTo(MAP);}
 /* ---- desenhar área ---- */
 function enableDraw(){if(!MAP)return;MAP.on('click',onDrawClick);}
@@ -2211,6 +2271,7 @@ function saveDraw(){if(DRAW_PTS.length<3){toast('Marque ao menos 3 pontos','err'
 
 function renderMapPanel(){
   const p=$('#mapPanel');if(!p)return;
+  if(MAP_TAB==='ruas'){p.innerHTML=ruasPainelHTML();return;}
   if(MAP_TAB==='operacao'){
     const emAnd=entregasEmAndamento();const emRota=emAnd.filter(v=>v.status==='Saiu para entrega');const comCoord=DB.clientes.filter(c=>c.lat!=null).length;
     p.innerHTML=`
