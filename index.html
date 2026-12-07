@@ -412,9 +412,9 @@ function seed(){
      }
    },
    areas:[
-     {id:'a1',nome:'Santa Cruz',cor:'#1e56d6',status:'atende',taxa:8,pedidoMin:0,tempoMedio:40,bairros:['Santa Cruz'],ceps:['23510','23520','23570','23575','23580'],poligono:[[-22.905,-43.705],[-22.905,-43.660],[-22.945,-43.660],[-22.945,-43.705]]},
-     {id:'a2',nome:'Sepetiba',cor:'#e01e26',status:'atende',taxa:10,pedidoMin:0,tempoMedio:50,bairros:['Sepetiba'],ceps:['23520','23525'],poligono:[[-22.960,-43.730],[-22.960,-43.690],[-22.995,-43.690],[-22.995,-43.730]]},
-     {id:'a3',nome:'Paciência (expansão)',cor:'#f5a623',status:'expansao',taxa:12,pedidoMin:100,tempoMedio:60,bairros:['Paciência'],ceps:['23573'],poligono:[[-22.870,-43.650],[-22.870,-43.610],[-22.905,-43.610],[-22.905,-43.650]]}
+     {id:'a1',nome:'Santa Cruz',cor:'#1e56d6',status:'atende',taxa:0,pedidoMin:0,tempoMedio:40,bairros:['Santa Cruz'],ceps:['23510','23520','23570','23575','23580'],poligono:[[-22.905,-43.705],[-22.905,-43.660],[-22.945,-43.660],[-22.945,-43.705]]},
+     {id:'a2',nome:'Sepetiba',cor:'#e01e26',status:'atende',taxa:0,pedidoMin:0,tempoMedio:50,bairros:['Sepetiba'],ceps:['23520','23525'],poligono:[[-22.960,-43.730],[-22.960,-43.690],[-22.995,-43.690],[-22.995,-43.730]]},
+     {id:'a3',nome:'Paciência (expansão)',cor:'#f5a623',status:'expansao',taxa:0,pedidoMin:100,tempoMedio:60,bairros:['Paciência'],ceps:['23573'],poligono:[[-22.870,-43.650],[-22.870,-43.610],[-22.905,-43.610],[-22.905,-43.650]]}
    ],
    caixas:[],
    caixaAtual:null,
@@ -775,7 +775,9 @@ RENDER.dashboard=function(){
 };
 
 /* ========== VENDAS (PDV) ========== */
-let CART=[], PDV_CLIENT=null, PDV_PAY='Dinheiro', PDV_DESC=0, PDV_TAXA=0, PDV_ENTREGADOR='';
+let CART=[], PDV_CLIENT=null, PDV_PAY='Dinheiro', PDV_DESC=0, PDV_TAXA=0, PDV_ENTREGADOR='', PDV_TAXA_AUTO=false;
+function taxaGasDoPovo(cliId){const c=cliId?clienteById(cliId):null;const a=c?areaDoCliente(c):null;return (a&&+a.taxaGP)||+DB.config.taxaGdP||0;}
+function pdvPagamento(f){PDV_PAY=f;if(f==='Gás do Povo'){const t=taxaGasDoPovo(PDV_CLIENT);if(t&&(!PDV_TAXA||PDV_TAXA_AUTO)){PDV_TAXA=t;PDV_TAXA_AUTO=true;}}else if(PDV_TAXA_AUTO){PDV_TAXA=0;PDV_TAXA_AUTO=false;}ajustaPrecosCart();renderCart();}
 RENDER.vendas=function(){
   const prods=DB.produtos;
   $('#content').innerHTML=`
@@ -842,11 +844,11 @@ function renderCart(){
     <div class="cart-total">
       <div class="ct-line"><span>Subtotal</span><b class="tnum">${money(sub)}</b></div>
       <div class="ct-line"><span>Desconto</span><input type="number" value="${PDV_DESC}" oninput="PDV_DESC=+this.value||0;renderCart()" style="width:90px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;text-align:right"></div>
-      <div class="ct-line"><span>Taxa de entrega</span><input type="number" value="${PDV_TAXA}" oninput="PDV_TAXA=+this.value||0;renderCart()" style="width:90px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;text-align:right"></div>
+      <div class="ct-line"><span>Taxa de entrega${PDV_PAY==='Gás do Povo'?' <b style="color:var(--amber-d,#8a5a00);font-size:11px">(Gás do Povo)</b>':''}</span><input type="number" value="${PDV_TAXA}" oninput="PDV_TAXA=+this.value||0;PDV_TAXA_AUTO=false;renderCart()" style="width:90px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;text-align:right"></div>
       <div class="ct-line big"><span>Total</span><span class="tnum">${money(total)}</span></div>
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--muted);margin:14px 0 6px">Forma de pagamento</div>
-    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="PDV_PAY='${p}';ajustaPrecosCart();renderCart()">${ic(i)}${p}</button>`).join('')}</div>
+    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="pdvPagamento('${p}')">${ic(i)}${p}</button>`).join('')}</div>
     ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5))}"></div>`:''}
     ${PDV_PAY==='Misto'&&fiadoCfg().acrescimoPct>0?`<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-bottom:8px">A parte que ficar no fiado leva o acréscimo do fiado.</div>`:''}
     ${PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Valor pago agora (restante vira fiado)</label><input type="number" id="pdvPago" placeholder="0,00" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
@@ -870,7 +872,7 @@ function finalizarVenda(){
   // baixa estoque
   CART.forEach(i=>{const p=prodById(i.produtoId);if(p){p.estoque=Math.max(0,p.estoque-i.qtd);if(p.controlaVasilhame){p.cheios=Math.max(0,p.cheios-i.qtd);p.vazios+=i.qtd;}}});
   save();
-  CART=[];PDV_DESC=0;PDV_TAXA=0;PDV_PAY='Dinheiro';
+  CART=[];PDV_DESC=0;PDV_TAXA=0;PDV_TAXA_AUTO=false;PDV_PAY='Dinheiro';
   toast('Venda '+'#'+numero+' registrada!','ok');
   buildNav();RENDER.vendas();
   vendaOkModal(venda.id);
@@ -1913,6 +1915,12 @@ RENDER.config=function(){
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
      </div>
      <div class="card pad">
+       <div class="section-title"><h2>🚚 Taxa de entrega</h2></div>
+       <p style="font-size:12px;color:var(--muted);margin-bottom:8px">A entrega é <b>grátis</b>. A taxa só entra quando o pagamento é <b>Gás do Povo</b> (no caixa). Cada área do mapa pode ter a sua; esta é a usada quando o cliente não está em nenhuma área.</p>
+       <div class="field"><label>Taxa padrão do Gás do Povo (R$)</label><div style="display:flex;gap:6px"><input type="number" id="cf_tgdp" value="${+c.taxaGdP||0}" step="0.5" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="DB.config.taxaGdP=+$('#cf_tgdp').value||0;save();toast('Taxa do Gás do Povo salva','ok')">Salvar</button></div></div>
+       <div style="font-size:12px;color:var(--muted)">Por área: ${(DB.areas||[]).map(a=>esc(a.nome)+' '+money(+a.taxaGP||0)).join(' · ')||'nenhuma área'}</div>
+     </div>
+     <div class="card pad">
        <div class="section-title"><h2>🔥 Lembrete de gás acabando</h2></div>
        <p style="font-size:12px;color:var(--muted);margin-bottom:8px">${recompraCfg().ativo?`Ligado · avisa ${recompraCfg().antes} dia(s) antes · não repete por ${recompraCfg().repetir} dias`:'Desligado'}</p>
        <button class="btn btn-primary btn-sm btn-block" onclick="recompraConfig()">⚙️ Configurar lembretes e mensagem</button>
@@ -2038,8 +2046,8 @@ function areaDoCliente(c){if(!c)return null;return (c.lat!=null&&c.lng!=null?are
 function coberturaCliente(c){const a=areaDoCliente(c);
   if(!a)return{k:'nao',area:null,cor:'#e01e26',bg:'#fdeaea',icon:'❌',label:'Ainda não entregamos neste endereço'};
   if(a.status==='nao')return{k:'nao',area:a,cor:'#e01e26',bg:'#fdeaea',icon:'❌',label:`${a.nome}: não atendemos`};
-  if(a.status==='expansao')return{k:'exp',area:a,cor:'#e08a00',bg:'#fdf1de',icon:'⚠️',label:`${a.nome} — região em expansão · taxa ${money(a.taxa)}`};
-  return{k:'ok',area:a,cor:'#12a150',bg:'#e6f6ed',icon:'✅',label:`Entregamos em ${a.nome} · taxa ${money(a.taxa)}${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''}`};
+  if(a.status==='expansao')return{k:'exp',area:a,cor:'#e08a00',bg:'#fdf1de',icon:'⚠️',label:`${a.nome} — região em expansão · entrega grátis`};
+  return{k:'ok',area:a,cor:'#12a150',bg:'#e6f6ed',icon:'✅',label:`Entregamos em ${a.nome} · entrega grátis${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''}`};
 }
 async function viaCep(cep){const c=(cep||'').replace(/\D/g,'');if(c.length!==8)return null;try{const r=await fetch(`https://viacep.com.br/ws/${c}/json/`);const j=await r.json();if(j.erro)return null;return{endereco:j.logradouro||'',bairro:j.bairro||'',cidade:j.localidade||'',uf:j.uf||''};}catch(e){return null;}}
 async function geocode(q){try{const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(q)}`,{headers:{Accept:'application/json'}});const j=await r.json();if(j&&j[0])return{lat:+j[0].lat,lng:+j[0].lon};}catch(e){}return null;}
@@ -2136,7 +2144,7 @@ function fixMapSize(){
   [120,350,700,1200].forEach(t=>setTimeout(run,t));
 }
 window.addEventListener('resize',()=>{if(MAP&&document.getElementById('mapCanvas')){try{MAP.invalidateSize(true);}catch(e){}}});
-function drawAreasLayer(){(DB.areas||[]).forEach(a=>{if(!a.poligono||a.poligono.length<3)return;const op=a.status==='atende'?.18:.10;L.polygon(a.poligono,{color:a.cor,weight:2,fillColor:a.cor,fillOpacity:op,dashArray:a.status==='expansao'?'6 6':null}).addTo(MAP).bindPopup(`<b>${esc(a.nome)}</b><br>${a.status==='atende'?'Atendemos':a.status==='expansao'?'Em expansão':'Não atendemos'}<br>Taxa ${money(a.taxa)}${a.pedidoMin?' · mín '+money(a.pedidoMin):''}<br>~${a.tempoMedio} min`);});}
+function drawAreasLayer(){(DB.areas||[]).forEach(a=>{if(!a.poligono||a.poligono.length<3)return;const op=a.status==='atende'?.18:.10;L.polygon(a.poligono,{color:a.cor,weight:2,fillColor:a.cor,fillOpacity:op,dashArray:a.status==='expansao'?'6 6':null}).addTo(MAP).bindPopup(`<b>${esc(a.nome)}</b><br>${a.status==='atende'?'Atendemos':a.status==='expansao'?'Em expansão':'Não atendemos'}<br>Entrega grátis${+a.taxaGP?' · Gás do Povo '+money(a.taxaGP):''}${a.pedidoMin?' · mín '+money(a.pedidoMin):''}<br>~${a.tempoMedio} min`);});}
 function clientLatLng(c){return (c.lat!=null&&c.lng!=null)?[c.lat,c.lng]:null;}
 function layerClientes(){DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const cov=coberturaCliente(c);L.circleMarker(ll,{radius:6,color:'#fff',weight:2,fillColor:cov.k==='ok'?'#1e56d6':cov.k==='exp'?'#e08a00':'#e01e26',fillOpacity:.9}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(enderecoCompleto(c))}${c.geoAprox?'<br><i style="color:#8a5a00">posição aproximada (bairro/CEP)</i>':''}<br>${cov.icon} ${esc(cov.label)}`);});}
 let RADAR=[],RADAR_LAYER=null,RADAR_TIMER=null,RADAR_ERR='';
@@ -2294,7 +2302,7 @@ function renderMapPanel(){
        ${DRAW_MODE?`<div style="background:var(--amber-bg);border-radius:10px;padding:10px;font-size:12.5px;color:var(--amber-d,#8a5a00)">Modo desenho ativo — ${DRAW_PTS.length} ponto(s). Clique no mapa para adicionar.<div style="display:flex;gap:6px;margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="undoDraw()">Desfazer</button><button class="btn btn-ghost btn-sm" onclick="cancelDraw()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="saveDraw()">Salvar área</button></div></div>`:`<button class="btn btn-primary btn-sm btn-block" onclick="startDraw()">＋ Nova área (desenhar no mapa)</button>`}
      </div>
      ${(DB.areas||[]).map(a=>`<div class="region-card"><div class="rc-h"><span class="dotc" style="background:${a.cor}"></span><b style="flex:1">${esc(a.nome)}</b><span class="tag ${a.status==='atende'?'green':a.status==='expansao'?'amber':'red'}">${a.status==='atende'?'Atende':a.status==='expansao'?'Expansão':'Não atende'}</span></div>
-       <div style="font-size:12px;color:var(--muted);line-height:1.7">Bairros: ${esc((a.bairros||[]).join(', ')||'—')}<br>Taxa ${money(a.taxa)}${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''} · ~${a.tempoMedio} min</div>
+       <div style="font-size:12px;color:var(--muted);line-height:1.7">Bairros: ${esc((a.bairros||[]).join(', ')||'—')}<br>Entrega grátis${+a.taxaGP?` · Gás do Povo ${money(a.taxaGP)}`:''}${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''} · ~${a.tempoMedio} min</div>
        ${areaEhExemplo(a)?'<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:6px">⚠️ Contorno de exemplo (quadrado)</div>':''}<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="formArea('${a.id}')">Editar</button><button class="btn btn-ghost btn-sm" onclick="areaContornoOficial('${a.id}')" title="Buscar o limite oficial do bairro">🗺️ Contorno oficial</button><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="delArea('${a.id}')">Excluir</button></div></div>`).join('')}`;
   }else if(MAP_TAB==='comercial'){
     if(!COM_INI){const x=new Date();x.setDate(x.getDate()-29);COM_INI=isoLocal(x);COM_FIM=today();}
@@ -2338,13 +2346,13 @@ function comPeriodo(k){const x=new Date();let ini=new Date(),fim=today();
   if(k==='hoje'){}else if(k==='ontem'){ini.setDate(ini.getDate()-1);fim=isoLocal(ini);}else if(k==='7'){ini.setDate(ini.getDate()-6);}else if(k==='30'){ini.setDate(ini.getDate()-29);}else if(k==='mes'){ini.setDate(1);}
   COM_INI=isoLocal(ini);COM_FIM=fim;renderMapPanel();}
 function formArea(id,poligono){
-  const a=id?(DB.areas||[]).find(x=>x.id===id):{nome:'',cor:'#1e56d6',status:'atende',taxa:8,pedidoMin:0,tempoMedio:40,bairros:[],ceps:[],poligono:poligono||[]};
+  const a=id?(DB.areas||[]).find(x=>x.id===id):{nome:'',cor:'#1e56d6',status:'atende',taxa:0,taxaGP:0,pedidoMin:0,tempoMedio:40,bairros:[],ceps:[],poligono:poligono||[]};
   modal(id?'Editar área':'Nova área de atendimento',`
    <div class="form-grid">
      <div class="field"><label>Nome da região *</label><input id="ar_nome" value="${esc(a.nome)}"></div>
      <div class="field"><label>Cor no mapa</label><input type="color" id="ar_cor" value="${a.cor}" style="height:42px;padding:4px"></div>
      <div class="field"><label>Status</label><select id="ar_status"><option value="atende" ${a.status==='atende'?'selected':''}>Atendemos</option><option value="expansao" ${a.status==='expansao'?'selected':''}>Em expansão</option><option value="nao" ${a.status==='nao'?'selected':''}>Não atendemos</option></select></div>
-     <div class="field"><label>Taxa de entrega (R$)</label><input type="number" id="ar_taxa" value="${a.taxa}" step="0.5"></div>
+     <div class="field"><label>Taxa de entrega só p/ Gás do Povo (R$)</label><input type="number" id="ar_taxa" value="${a.taxaGP!=null?a.taxaGP:(a.taxa||0)}" step="0.5"></div>
      <div class="field"><label>Pedido mínimo (R$)</label><input type="number" id="ar_min" value="${a.pedidoMin}" step="1"></div>
      <div class="field"><label>Tempo médio (min)</label><input type="number" id="ar_tmp" value="${a.tempoMedio}"></div>
      <div class="field full"><label>Bairros atendidos (separados por vírgula)</label><input id="ar_bairros" value="${esc((a.bairros||[]).join(', '))}"></div>
@@ -2354,7 +2362,7 @@ function formArea(id,poligono){
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="arSave">Salvar área</button>`);
   $('#arSave').onclick=()=>{
     const nome=$('#ar_nome').value.trim();if(!nome){toast('Informe o nome da região','err');return;}
-    const data={nome,cor:$('#ar_cor').value,status:$('#ar_status').value,taxa:+$('#ar_taxa').value||0,pedidoMin:+$('#ar_min').value||0,tempoMedio:+$('#ar_tmp').value||0,bairros:$('#ar_bairros').value.split(',').map(s=>s.trim()).filter(Boolean),ceps:$('#ar_ceps').value.split(',').map(s=>s.trim()).filter(Boolean),poligono:a.poligono||poligono||[]};
+    const data={nome,cor:$('#ar_cor').value,status:$('#ar_status').value,taxa:0,taxaGP:+$('#ar_taxa').value||0,pedidoMin:+$('#ar_min').value||0,tempoMedio:+$('#ar_tmp').value||0,bairros:$('#ar_bairros').value.split(',').map(s=>s.trim()).filter(Boolean),ceps:$('#ar_ceps').value.split(',').map(s=>s.trim()).filter(Boolean),poligono:a.poligono||poligono||[]};
     if(id){Object.assign(a,data);}else{DB.areas.push({id:uid(),...data});}
     save();closeModal();DRAW_MODE=false;DRAW_PTS=[];toast('Área salva','ok');RENDER.mapa();
   };
@@ -3234,6 +3242,7 @@ DB.clientes.forEach(c=>{if(c.cpf==null)c.cpf='';if(c.nascimento==null)c.nascimen
 DB.produtos.forEach(p=>{if(!p.categoria)p.categoria='Outros';});
 if(!DB.config.demoLimpo){if(DB.config.syncToken)DB.config.demoLimpo=true;else limparDemoDB();}
 if((DB.config.pixKey||'').replace(/\D/g,'')==='21993026719')DB.config.pixKey='';
+if(!DB.config.taxaSoGdP1){(DB.areas||[]).forEach(a=>{if(a.taxaGP==null)a.taxaGP=+a.taxa||0;a.taxa=0;});if(DB.config.taxaGdP==null)DB.config.taxaGdP=0;DB.config.taxaSoGdP1=true;}
 if(!DB.config.telDeposito2){DB.config.telefone='(21) 96777-3889';DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;DB.config.telDeposito2=true;}
 if(!DB.config.telDeposito1){const velho=['(21) 99302-6719','21993026719',''];if(velho.includes((DB.config.telefone||'').trim()))DB.config.telefone='(21) 96777-3889';const wp=(DB.config.whatsappPedidos||'').replace(/\D/g,'');if(!wp||wp==='21993026719')DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;}
 DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status:v.status,ts:(v.data||today())+'T'+(v.hora||'00:00')}]:[];if(v.entregadorId==null)v.entregadorId=null;if(v.token==null)v.token=null;if(v.coordEntregador==null)v.coordEntregador=null;});
