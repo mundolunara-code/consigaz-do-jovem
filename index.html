@@ -2818,6 +2818,7 @@ if(!DB.config.waTemplates)DB.config.waTemplates={
 DB.clientes.forEach(c=>{if(c.cpf==null)c.cpf='';if(c.nascimento==null)c.nascimento='';if(c.cep==null)c.cep='';if(c.lat==null)c.lat=null;if(c.lng==null)c.lng=null;if(c.estado==null)c.estado='';if(c.origem==null)c.origem='';});
 DB.produtos.forEach(p=>{if(!p.categoria)p.categoria='Outros';});
 if(!DB.config.demoLimpo)limparDemoDB();
+if(!DB.config.telDeposito2){DB.config.telefone='(21) 96777-3889';DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;DB.config.telDeposito2=true;}
 if(!DB.config.telDeposito1){const velho=['(21) 99302-6719','21993026719',''];if(velho.includes((DB.config.telefone||'').trim()))DB.config.telefone='(21) 96777-3889';const wp=(DB.config.whatsappPedidos||'').replace(/\D/g,'');if(!wp||wp==='21993026719')DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;}
 DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status:v.status,ts:(v.data||today())+'T'+(v.hora||'00:00')}]:[];if(v.entregadorId==null)v.entregadorId=null;if(v.token==null)v.token=null;if(v.coordEntregador==null)v.coordEntregador=null;});
 save();
