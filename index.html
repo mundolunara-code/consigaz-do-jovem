@@ -522,7 +522,12 @@ function limparDemoDB(){
 const clienteById=id=>DB.clientes.find(c=>c.id===id);
 const prodById=id=>DB.produtos.find(p=>p.id===id);
 function fiadoDaVenda(v){return (v.pagamentos||[]).filter(p=>p.forma==='Fiado').reduce((s,p)=>s+p.valor,0);}
-function recebidoDaVenda(v){return (v.recebimentos||[]).reduce((s,r)=>s+r.valor,0);}
+function recebidoDaVenda(v){return (v.recebimentos||[]).reduce((s,r)=>s+(r.valor-(r.juros||0)),0);}
+function fiadoCfg(){const f=(DB.config&&DB.config.fiado)||{};return{acrescimoPct:+f.acrescimoPct||0,prazoDias:f.prazoDias!=null&&f.prazoDias!==''?+f.prazoDias:7,jurosMesPct:+f.jurosMesPct||0,multaPct:+f.multaPct||0,carenciaDias:+f.carenciaDias||0};}
+function precoFiadoDe(p){if(!p)return 0;if(+p.precoFiado>0)return +p.precoFiado;return Math.round(p.preco*(1+fiadoCfg().acrescimoPct/100)*100)/100;}
+function diasAtraso(v){if(!v.vencimento||v.vencimento>=today())return 0;return daysBetween(v.vencimento,today());}
+function jurosFiado(v){const s=Math.max(0,fiadoDaVenda(v)-recebidoDaVenda(v));if(s<=0||v.semJuros)return 0;const d=diasAtraso(v);const c=fiadoCfg();if(d<=0||d<=c.carenciaDias)return 0;return Math.round(s*(c.multaPct/100+c.jurosMesPct/100*d/30)*100)/100;}
+function devidoFiado(v){return saldoFiado(v)+jurosFiado(v);}
 function saldoFiado(v){return Math.max(0,fiadoDaVenda(v)-recebidoDaVenda(v));}
 function statusFiado(v){
   const f=fiadoDaVenda(v); if(f<=0)return null;
@@ -794,15 +799,16 @@ function filterCli(q){
 }
 function addCart(pid){
   const p=prodById(pid);const ex=CART.find(i=>i.produtoId===pid);
-  if(ex)ex.qtd++;else CART.push({produtoId:pid,nome:p.nome,unit:p.preco,qtd:1});
+  if(ex)ex.qtd++;else CART.push({produtoId:pid,nome:p.nome,unit:PDV_PAY==='Fiado'?precoFiadoDe(p):p.preco,qtd:1});
   renderCart();
 }
+function ajustaPrecosCart(){CART.forEach(i=>{const p=prodById(i.produtoId);if(p)i.unit=PDV_PAY==='Fiado'?precoFiadoDe(p):p.preco;});}
 function chgQty(pid,d){const it=CART.find(i=>i.produtoId===pid);if(!it)return;it.qtd+=d;if(it.qtd<=0)CART=CART.filter(i=>i.produtoId!==pid);renderCart();}
 function renderCart(){
   const box=$('#cartItems');if(!box)return;
   $('#cartCount').textContent=CART.length?`${CART.reduce((s,i)=>s+i.qtd,0)} itens`:'';
   if(!CART.length){box.innerHTML=`<div class="empty" style="padding:24px 0">${ic('cart')}<p>Carrinho vazio.<br>Toque nos produtos ao lado.</p></div>`;$('#cartFooter').innerHTML='';return;}
-  box.innerHTML=CART.map(i=>`<div class="cart-item"><div class="ci-n"><b>${esc(i.nome)}</b><span>${money(i.unit)} un</span></div><div class="qty"><button onclick="chgQty('${i.produtoId}',-1)">−</button><span>${i.qtd}</span><button onclick="chgQty('${i.produtoId}',1)">+</button></div><b class="tnum" style="min-width:70px;text-align:right">${money(i.unit*i.qtd)}</b></div>`).join('');
+  box.innerHTML=CART.map(i=>`<div class="cart-item"><div class="ci-n"><b>${esc(i.nome)}</b><span>${money(i.unit)} un${PDV_PAY==='Fiado'?' <b style="color:var(--amber-d,#8a5a00)">· preço fiado</b>':''}</span></div><div class="qty"><button onclick="chgQty('${i.produtoId}',-1)">−</button><span>${i.qtd}</span><button onclick="chgQty('${i.produtoId}',1)">+</button></div><b class="tnum" style="min-width:70px;text-align:right">${money(i.unit*i.qtd)}</b></div>`).join('');
   const sub=CART.reduce((s,i)=>s+i.unit*i.qtd,0);
   const total=Math.max(0,sub-PDV_DESC+PDV_TAXA);
   const pays=[['Dinheiro','money'],['PIX','pix'],['Cartão de débito','cart'],['Cartão de crédito','credit'],['Gás do Povo','shield'],['Fiado','clock'],['Misto','layers']];
@@ -814,8 +820,9 @@ function renderCart(){
       <div class="ct-line big"><span>Total</span><span class="tnum">${money(total)}</span></div>
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--muted);margin:14px 0 6px">Forma de pagamento</div>
-    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="PDV_PAY='${p}';renderCart()">${ic(i)}${p}</button>`).join('')}</div>
-    ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+6*864e5))}"></div>`:''}
+    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="PDV_PAY='${p}';ajustaPrecosCart();renderCart()">${ic(i)}${p}</button>`).join('')}</div>
+    ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5))}"></div>`:''}
+    ${PDV_PAY==='Misto'&&fiadoCfg().acrescimoPct>0?`<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-bottom:8px">A parte que ficar no fiado leva o acréscimo do fiado.</div>`:''}
     ${PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Valor pago agora (restante vira fiado)</label><input type="number" id="pdvPago" placeholder="0,00" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
     ${PDV_PAY==='Gás do Povo'?`<div class="field" style="margin-bottom:8px"><label>Identificador / comprovante Gás do Povo (opcional)</label><input id="pdvGP" placeholder="Ex.: NIS, código da operação..." style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
     <button class="btn btn-primary btn-block" style="margin-top:6px;padding:13px" onclick="finalizarVenda()">${ic('check')} Finalizar venda · ${money(total)}</button>`;
@@ -823,10 +830,10 @@ function renderCart(){
 function finalizarVenda(){
   if(!CART.length){toast('Adicione produtos ao carrinho','err');return;}
   const sub=CART.reduce((s,i)=>s+i.unit*i.qtd,0);
-  const total=Math.max(0,sub-PDV_DESC+PDV_TAXA);
+  let total=Math.max(0,sub-PDV_DESC+PDV_TAXA);
   let pagamentos=[],venc='';
   if(PDV_PAY==='Fiado'){pagamentos=[{forma:'Fiado',valor:total}];venc=$('#pdvVenc')?.value||'';}
-  else if(PDV_PAY==='Misto'){const pago=+($('#pdvPago')?.value)||0;const p=Math.min(pago,total);pagamentos=[];if(p>0)pagamentos.push({forma:'PIX',valor:p});if(total-p>0)pagamentos.push({forma:'Fiado',valor:total-p});venc=$('#pdvVenc')?.value||'';}
+  else if(PDV_PAY==='Misto'){const pago=+($('#pdvPago')?.value)||0;const p=Math.min(pago,total);pagamentos=[];if(p>0)pagamentos.push({forma:'PIX',valor:p});if(total-p>0){const base=CART.reduce((s,i)=>s+i.unit*i.qtd,0)||1;const fat=CART.reduce((s,i)=>{const pr=prodById(i.produtoId);return s+(pr?precoFiadoDe(pr):i.unit)*i.qtd;},0)/base;const fiadoVal=Math.round((total-p)*fat*100)/100;pagamentos.push({forma:'Fiado',valor:fiadoVal});total=p+fiadoVal;}venc=$('#pdvVenc')?.value||'';}
   else pagamentos=[{forma:PDV_PAY,valor:total}];
   const gpId=PDV_PAY==='Gás do Povo'?($('#pdvGP')?.value||''):'';
   const c=PDV_CLIENT?clienteById(PDV_CLIENT):null;
@@ -1248,19 +1255,24 @@ let FIADO_FILTER='todos';
 RENDER.fiado=function(){
   $('#content').innerHTML=`
    <div class="kpis" id="fiadoKpis"></div>
-   <div class="toolbar">
+   <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+     <div style="display:flex;gap:6px;flex-wrap:wrap;order:2;margin-left:auto">
+       <button class="btn btn-ghost btn-sm" onclick="fiadoRegras()">⚙️ Juros e prazo</button>
+       <button class="btn btn-ghost btn-sm" onclick="fiadoPrecos()">🏷️ Preços do fiado</button>
+     </div>
      <div class="seg" id="fiadoSeg">
        ${['todos','aberto','parcial','atrasado','pago'].map(f=>`<button class="${FIADO_FILTER===f?'active':''}" onclick="FIADO_FILTER='${f}';RENDER.fiado()">${{todos:'Todos',aberto:'Em aberto',parcial:'Parcial',atrasado:'Atrasado',pago:'Pago'}[f]}</button>`).join('')}
      </div>
    </div>
-   <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Cliente</th><th>Pedido</th><th>Compra</th><th>Valor</th><th>Recebido</th><th>Saldo</th><th>Vencimento</th><th>Situação</th><th></th></tr></thead><tbody id="fiadoTbody"></tbody></table></div></div>`;
+   <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Cliente</th><th>Pedido</th><th>Compra</th><th>Valor</th><th>Recebido</th><th>Saldo</th><th>Juros</th><th>Vencimento</th><th>Situação</th><th></th></tr></thead><tbody id="fiadoTbody"></tbody></table></div></div>`;
   const fiados=vendasFiado();
   const totOrig=fiados.reduce((s,v)=>s+fiadoDaVenda(v),0);
   const totReceb=fiados.reduce((s,v)=>s+recebidoDaVenda(v),0);
   const totSaldo=fiados.reduce((s,v)=>s+saldoFiado(v),0);
   const atr=fiados.filter(v=>statusFiado(v)==='atrasado').reduce((s,v)=>s+saldoFiado(v),0);
   const kpi=(icn,cls,lbl,val)=>`<div class="kpi"><div class="ic ${cls}">${ic(icn)}</div><div class="lbl">${lbl}</div><div class="val tnum">${val}</div></div>`;
-  $('#fiadoKpis').innerHTML=kpi('credit','navy','Total fiado',money(totOrig))+kpi('down','green','Já recebido',money(totReceb))+kpi('clock','amber','A receber',money(totSaldo))+kpi('alert','red','Vencido',money(atr));
+  const totJuros=fiados.reduce((s,v)=>s+jurosFiado(v),0);
+  $('#fiadoKpis').innerHTML=kpi('credit','navy','Total fiado',money(totOrig))+kpi('down','green','Já recebido',money(totReceb))+kpi('clock','amber','A receber',money(totSaldo))+kpi('alert','red','Vencido',money(atr))+(totJuros>0?kpi('up','red','Juros de atraso',money(totJuros)):'');
 
   let list=fiados;
   if(FIADO_FILTER!=='todos')list=fiados.filter(v=>statusFiado(v)===FIADO_FILTER);
@@ -1285,19 +1297,23 @@ RENDER.fiado=function(){
      <td class="t-money">${money(orig)}</td>
      <td class="t-money" style="color:var(--green)">${money(recebidoDaVenda(v))}</td>
      <td class="t-money" style="color:${saldoFiado(v)>0?'var(--red)':'var(--green)'}">${money(saldoFiado(v))}</td>
+     <td class="t-money" style="font-size:12px">${jurosFiado(v)>0?`<b style="color:var(--red)">+${money(jurosFiado(v))}</b><div style="color:var(--muted)">${diasAtraso(v)} dia(s) · total ${money(devidoFiado(v))}</div>`:(v.semJuros?'<span style="color:var(--muted)">isento</span>':'—')}</td>
      <td style="font-size:12px;color:${sf==='atrasado'?'var(--red)':'var(--muted)'};font-weight:${sf==='atrasado'?'700':'400'}">${fmtDate(v.vencimento)}</td>
      <td>${fiadoTag(sf)}</td>
-     <td><div class="pill-actions">${saldoFiado(v)>0?`<button style="color:var(--green)" onclick="receberFiado('${v.id}')" title="Registrar pagamento">${ic('down')}</button>`:''}${c?`<button onclick="verCliente('${c.id}')" title="Ver cadastro completo">${ic('eye')}</button>`:''}${c?`<a href="${waLink(c.whatsapp,'Olá '+c.nome+'! Passando pra lembrar do valor de '+money(saldoFiado(v))+' referente à sua compra. Obrigado!')}" target="_blank"><button style="color:#128c43" title="Cobrar no WhatsApp">${ic('wa')}</button></a>`:''}</div></td>
-   </tr>`;}).join(''):'<tr><td colspan="9"><div class="empty">'+ic('check')+'<h4>Nada por aqui</h4><p>Nenhum fiado nesse filtro.</p></div></td></tr>';
+     <td><div class="pill-actions">${saldoFiado(v)>0?`<button style="color:var(--green)" onclick="receberFiado('${v.id}')" title="Registrar pagamento">${ic('down')}</button>`:''}<button onclick="editarFiado('${v.id}')" title="Editar vencimento, valor, juros e pagamentos">✏️</button>${c?`<button onclick="verCliente('${c.id}')" title="Ver cadastro completo">${ic('eye')}</button>`:''}${c?`<a href="${waLink(c.whatsapp,'Olá '+c.nome+'! Passando pra lembrar do valor de '+money(devidoFiado(v))+' referente à sua compra'+(v.vencimento?' (vencimento '+fmtDate(v.vencimento)+')':'')+(jurosFiado(v)>0?', já com '+money(jurosFiado(v))+' de juros por atraso':'')+'. Obrigado!')}" target="_blank"><button style="color:#128c43" title="Cobrar no WhatsApp">${ic('wa')}</button></a>`:''}</div></td>
+   </tr>`;}).join(''):'<tr><td colspan="10"><div class="empty">'+ic('check')+'<h4>Nada por aqui</h4><p>Nenhum fiado nesse filtro.</p></div></td></tr>';
 };
 function receberFiado(id){
-  const v=DB.vendas.find(x=>x.id===id);const saldo=saldoFiado(v);const c=clienteById(v.clienteId);
+  const v=DB.vendas.find(x=>x.id===id);const saldoP=saldoFiado(v);const jur=jurosFiado(v);const saldo=saldoP+jur;const c=clienteById(v.clienteId);
   modal('Registrar pagamento',`
    <div style="background:#fafbfe;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px">
      <div class="stat-line"><span>Cliente</span><b>${esc(c?.nome||'Avulso')} · #${v.numero}</b></div>
      <div class="stat-line"><span>Valor original</span><b class="tnum">${money(fiadoDaVenda(v))}</b></div>
      <div class="stat-line"><span>Já recebido</span><b class="tnum" style="color:var(--green)">${money(recebidoDaVenda(v))}</b></div>
-     <div class="stat-line"><span>Saldo restante</span><b class="tnum" style="color:var(--red);font-size:16px">${money(saldo)}</b></div>
+     <div class="stat-line"><span>Saldo restante</span><b class="tnum" style="color:var(--red)">${money(saldoP)}</b></div>
+     ${jur>0?`<div class="stat-line"><span>Juros/multa (${diasAtraso(v)} dias de atraso)</span><b class="tnum" style="color:var(--red)">+ ${money(jur)}</b></div>`:''}
+     <div class="stat-line"><span>Total a receber</span><b class="tnum" style="color:var(--red);font-size:16px">${money(saldo)}</b></div>
+     ${jur>0?`<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-top:6px"><input type="checkbox" id="rcSemJuros" style="width:auto" onchange="$('#rcVal').value=(this.checked?${saldoP.toFixed(2)}:${saldo.toFixed(2)}).toFixed(2)"> Perdoar os juros deste pagamento</label>`:''}
    </div>
    <div class="form-grid">
      <div class="field"><label>Valor recebido</label><input type="number" id="rcVal" value="${saldo.toFixed(2)}" max="${saldo}"></div>
@@ -1307,11 +1323,56 @@ function receberFiado(id){
    <div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn-ghost btn-sm" onclick="$('#rcVal').value='${(saldo/2).toFixed(2)}'">Metade</button><button class="btn btn-ghost btn-sm" onclick="$('#rcVal').value='${saldo.toFixed(2)}'">Total</button></div>`,
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="rcSave">Confirmar recebimento</button>`);
   $('#rcSave').onclick=()=>{
-    const val=Math.min(+$('#rcVal').value||0,saldo);if(val<=0){toast('Informe um valor','err');return;}
-    v.recebimentos=v.recebimentos||[];v.recebimentos.push({data:$('#rcData').value,valor:val,forma:$('#rcForma').value});
+    const perdoa=!!($('#rcSemJuros')&&$('#rcSemJuros').checked);const jAt=perdoa?0:jur;
+    const val=Math.min(+$('#rcVal').value||0,saldoP+jAt);if(val<=0){toast('Informe um valor','err');return;}
+    const jPago=Math.min(val,jAt);
+    v.recebimentos=v.recebimentos||[];v.recebimentos.push({data:$('#rcData').value,valor:val,juros:jPago,forma:$('#rcForma').value});
+    if(perdoa&&val>=saldoP)v.semJuros=true;
     save();closeModal();toast('Pagamento de '+money(val)+' registrado','ok');buildNav();RENDER.fiado();
   };
 }
+
+function fiadoRegras(){const c=fiadoCfg();
+  modal('⚙️ Regras do fiado',`
+   <div class="form-grid">
+     <div class="field"><label>Acréscimo no preço do fiado (%)</label><input type="number" id="fr_acr" value="${c.acrescimoPct}" step="0.5"><div style="font-size:11px;color:var(--muted)">Ex.: 10 → P13 de R$ 130 sai R$ 143 no fiado. Produto com "preço no fiado" próprio usa o dele.</div></div>
+     <div class="field"><label>Prazo padrão para pagar (dias)</label><input type="number" id="fr_prazo" value="${c.prazoDias}"></div>
+     <div class="field"><label>Juros por atraso (% ao mês)</label><input type="number" id="fr_juros" value="${c.jurosMesPct}" step="0.5"><div style="font-size:11px;color:var(--muted)">Calculado por dia de atraso.</div></div>
+     <div class="field"><label>Multa por atraso (% uma vez)</label><input type="number" id="fr_multa" value="${c.multaPct}" step="0.5"></div>
+     <div class="field"><label>Dias de tolerância antes de cobrar juros</label><input type="number" id="fr_car" value="${c.carenciaDias}"></div>
+   </div>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="fiadoRegrasSalvar()">Salvar regras</button>`);}
+function fiadoRegrasSalvar(){DB.config.fiado={acrescimoPct:+$('#fr_acr').value||0,prazoDias:+$('#fr_prazo').value||0,jurosMesPct:+$('#fr_juros').value||0,multaPct:+$('#fr_multa').value||0,carenciaDias:+$('#fr_car').value||0};save();closeModal();toast('Regras do fiado salvas','ok');RENDER.fiado();}
+function fiadoPrecos(){const c=fiadoCfg();
+  modal('🏷️ Preços no fiado',`<p style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Deixe vazio pra usar o acréscimo de ${c.acrescimoPct}% sobre o preço normal.</p>
+   <table style="width:100%"><thead><tr><th style="text-align:left">Produto</th><th>À vista</th><th>No fiado</th></tr></thead><tbody>
+   ${DB.produtos.map(p=>`<tr><td>${esc(p.emoji||'')} ${esc(p.nome)}</td><td class="t-money">${money(p.preco)}</td><td><input type="number" class="fp_in" data-id="${p.id}" value="${p.precoFiado||''}" placeholder="${money(precoFiadoDe({...p,precoFiado:0}))}" style="width:110px;padding:7px;border:1.5px solid var(--line);border-radius:8px"></td></tr>`).join('')}
+   </tbody></table>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="fiadoPrecosSalvar()">Salvar preços</button>`);}
+function fiadoPrecosSalvar(){document.querySelectorAll('.fp_in').forEach(el=>{const p=prodById(el.dataset.id);if(p)p.precoFiado=+el.value||0;});save();closeModal();toast('Preços do fiado salvos','ok');}
+function editarFiado(id){
+  const v=DB.vendas.find(x=>x.id===id);if(!v)return;const c=clienteById(v.clienteId);
+  modal('✏️ Editar fiado #'+v.numero,`
+   <div style="font-size:13px;margin-bottom:10px"><b>${esc(c?.nome||'Avulso')}</b> · compra em ${fmtDate(v.data)} · ${v.itens.map(i=>i.qtd+'x '+esc(i.nome)).join(', ')}</div>
+   <div class="form-grid">
+     <div class="field"><label>Valor no fiado</label><input type="number" id="ef_val" value="${fiadoDaVenda(v).toFixed(2)}" step="0.01"></div>
+     <div class="field"><label>Vencimento</label><input type="date" id="ef_venc" value="${esc(v.vencimento||'')}"></div>
+     <div class="field full"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="ef_semjuros" ${v.semJuros?'checked':''} style="width:auto"> Não cobrar juros/multa deste fiado</label></div>
+     <div class="field full"><label>Observação</label><input id="ef_obs" value="${esc(v.obsFiado||'')}"></div>
+   </div>
+   <div style="font-weight:700;font-size:13px;margin:6px 0">Pagamentos recebidos</div>
+   ${(v.recebimentos||[]).length?(v.recebimentos||[]).map((r,i)=>`<div class="stat-line"><span>${fmtDate(r.data)} · ${esc(r.forma||'')}${r.juros?` <span style="color:var(--muted)">(inclui ${money(r.juros)} de juros)</span>`:''}</span><span style="display:flex;gap:8px;align-items:center"><b class="tnum">${money(r.valor)}</b><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="removerRecebimento('${v.id}',${i})" title="Apagar este pagamento">🗑️</button></span></div>`).join(''):'<p style="font-size:12px;color:var(--muted)">Nenhum pagamento ainda.</p>'}`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="editarFiadoSalvar('${v.id}')">Salvar</button>`);
+}
+function editarFiadoSalvar(id){
+  const v=DB.vendas.find(x=>x.id===id);if(!v)return;
+  const novo=Math.max(0,+$('#ef_val').value||0);const atual=fiadoDaVenda(v);
+  if(Math.abs(novo-atual)>0.001){const pf=(v.pagamentos||[]).find(p=>p.forma==='Fiado');if(pf){pf.valor=novo;v.total=Math.round((v.total+(novo-atual))*100)/100;}}
+  v.vencimento=$('#ef_venc').value||'';v.semJuros=$('#ef_semjuros').checked;v.obsFiado=$('#ef_obs').value;
+  save();closeModal();toast('Fiado atualizado','ok');buildNav();RENDER.fiado();
+}
+function removerRecebimento(id,idx){const v=DB.vendas.find(x=>x.id===id);if(!v||!v.recebimentos)return;
+  confirmDel('Apagar este pagamento? O valor volta a ficar em aberto.',()=>{v.recebimentos.splice(idx,1);save();toast('Pagamento apagado','ok');buildNav();editarFiado(id);});}
 
 /* ========== CONTAS A PAGAR ========== */
 function contaStatus(c){if(c.status==='paga')return'paga';if(c.vencimento<today())return'vencida';if(c.vencimento===today())return'vencendo';return'a-vencer';}
@@ -1404,6 +1465,7 @@ function formProduto(id){
      <div class="field"><label>Fornecedor</label><input id="p_forn" value="${esc(p.fornecedor)}"></div>
      <div class="field"><label>Preço de custo</label><input type="number" id="p_custo" value="${p.custo||''}"></div>
      <div class="field"><label>Preço de venda *</label><input type="number" id="p_preco" value="${p.preco||''}"></div>
+     <div class="field"><label>Preço no fiado (vazio = usa o acréscimo)</label><input type="number" id="p_pfiado" value="${p.precoFiado||''}" placeholder="${fiadoCfg().acrescimoPct?'+'+fiadoCfg().acrescimoPct+'%':'mesmo preço'}"></div>
      <div class="field"><label>Estoque atual</label><input type="number" id="p_est" value="${p.estoque||0}"></div>
      <div class="field"><label>Estoque mínimo</label><input type="number" id="p_min" value="${p.estoqueMin||0}"></div>
      <div class="field full"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="p_vasilhame" ${p.controlaVasilhame?'checked':''} style="width:auto"> Controlar botijões cheios/vazios (para gás)</label></div>
@@ -1413,7 +1475,7 @@ function formProduto(id){
     const nome=$('#p_nome').value.trim(),preco=+$('#p_preco').value||0;
     if(!nome||!preco){toast('Preencha nome e preço','err');return;}
     const est=+$('#p_est').value||0;
-    const data={nome,emoji:$('#p_emoji').value||'📦',categoria:$('#p_cat').value,fornecedor:$('#p_forn').value,custo:+$('#p_custo').value||0,preco,estoque:est,estoqueMin:+$('#p_min').value||0,controlaVasilhame:$('#p_vasilhame').checked};
+    const data={nome,emoji:$('#p_emoji').value||'📦',categoria:$('#p_cat').value,fornecedor:$('#p_forn').value,custo:+$('#p_custo').value||0,preco,estoque:est,estoqueMin:+$('#p_min').value||0,controlaVasilhame:$('#p_vasilhame').checked,precoFiado:+$('#p_pfiado').value||0};
     if(id){Object.assign(p,data);}else{DB.produtos.push({id:uid(),...data,ultimaEntrada:today(),cheios:data.controlaVasilhame?est:0,vazios:0});}
     save();closeModal();toast('Produto salvo','ok');buildNav();RENDER.produtos();
   };
@@ -1788,7 +1850,7 @@ RENDER.config=function(){
        <div class="field"><label>Link da página de pedidos</label><div style="display:flex;gap:6px"><input id="cf_pedirlink" readonly value="${esc(pedirLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarPedirLink()">Copiar</button></div></div>
        <div class="field"><label>WhatsApp que recebe os pedidos (só números)</label><input id="cf_wapedidos" value="${esc(c.whatsappPedidos||c.telefone||'')}" placeholder="21999999999"></div>
        <div class="field"><label>Formas de pagamento no site</label>
-         <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${['PIX','Dinheiro','Cartão na entrega','Gás do Povo'].map(p=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" class="cf_polp" value="${p}" ${(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo']).includes(p)?'checked':''}> ${p}</label>`).join('')}</div></div>
+         <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${['PIX','Dinheiro','Cartão na entrega'].map(p=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" class="cf_polp" value="${p}" ${(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega']).includes(p)?'checked':''}> ${p}</label>`).join('')}</div></div>
        <button class="btn btn-primary btn-sm btn-block" onclick="salvarPedidoOnline()">Salvar configuração online</button>
        <a href="${esc(pedirLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block" style="margin-top:8px">Abrir página de pedidos</a>
        ${syncOn()?`<p style="font-size:11.5px;color:#12a150;margin-top:8px">✅ Link fixo: mostra sempre os preços atuais e o pedido cai direto na Central de Entregas e no Mapa.</p>`:`<p style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:8px">⚠️ O link leva os preços e áreas atuais. Mudou preço, produto ou área? Copie e divulgue o link de novo.</p>`}
@@ -2467,7 +2529,7 @@ function olSnap(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if
 function olRestore(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if(el&&OL_FORM[id])el.value=OL_FORM[id];});}
 function b64e(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 function b64d(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return decodeURIComponent(escape(atob(s)));}
-function catalogoPublico(){const c=DB.config;return{e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'],p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
+function catalogoPublico(){const c=DB.config;return{e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega']).filter(x=>x!=='Gás do Povo'),p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
 function olParseCat(j){return{empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco:+preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa:+taxa,pedidoMin:+pedidoMin,bairros,poligono:[],tempoMedio:0}))};}
 let OL_LOJA='';
 function olLoadCat(){OL_CAT=null;OL_SERVER=false;OL_LOJA='';const ml=(location.hash||'').match(/^#\/pedir\/l\/([A-Za-z0-9_-]+)/);if(ml){OL_LOJA=ml[1];return;}const m=(location.hash||'').match(/^#\/pedir\/([A-Za-z0-9_-]+)/);if(!m)return;try{OL_CAT=olParseCat(JSON.parse(b64d(m[1])));}catch(e){OL_CAT=null;}}
@@ -2479,7 +2541,7 @@ function olProd(id){return olProds().find(p=>p.id===id);}
 function olCob(bairro){const sv=DB.areas;if(OL_CAT)DB.areas=OL_CAT.areas;try{return coberturaCliente({bairro,lat:null,lng:null});}finally{DB.areas=sv;}}
 function pedirLink(){if(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk&&DB.config.pedidoToken)return baseUrl()+'#/pedir/l/'+pedidoToken();let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir/'+b64e(JSON.stringify(catalogoPublico()));}
 function waPedidos(){if(OL_CAT&&OL_CAT.wa)return OL_CAT.wa;return (DB.config.whatsappPedidos||DB.config.telefone||'').replace(/\D/g,'');}
-function pagamentosOnline(){if(OL_CAT&&OL_CAT.pg)return OL_CAT.pg;return DB.config.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'];}
+function pagamentosOnline(){const l=(OL_CAT&&OL_CAT.pg)?OL_CAT.pg:(DB.config.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega']);return l.filter(x=>x!=='Gás do Povo');}
 function olTotal(){let s=0;for(const pid in OL_CART){const p=olProd(pid);if(p)s+=p.preco*OL_CART[pid];}return s;}
 function olItens(){const a=[];for(const pid in OL_CART){if(OL_CART[pid]>0){const p=olProd(pid);if(p)a.push({produtoId:pid,nome:p.nome,qtd:OL_CART[pid],unit:p.preco});}}return a;}
 function olQty(pid,d){OL_CART[pid]=Math.max(0,(OL_CART[pid]||0)+d);if(OL_CART[pid]===0)delete OL_CART[pid];renderPedir();}
@@ -2532,6 +2594,7 @@ function renderPedir(){
      <div style="display:flex;flex-wrap:wrap;gap:8px">
        ${pays.map(p=>`<button onclick="OL_PAY='${p}';renderPedir()" style="padding:10px 14px;border-radius:10px;font-weight:700;font-size:13px;border:2px solid ${OL_PAY===p?'#12307f':'#e3e8f2'};background:${OL_PAY===p?'#e6ecfb':'#fff'};color:#12307f">${p}</button>`).join('')}
      </div>
+     ${waPedidos()?`<a href="${waLink(waPedidos(),'Olá! Quero pedir gás pelo Gás do Povo.')}" target="_blank" style="display:block;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff;border:1px dashed #12a150;color:#128c43;font-size:13px;font-weight:700;text-decoration:none">🟢 Gás do Povo? Atendimento só pelo WhatsApp — toque aqui</a>`:''}
      ${OL_PAY==='Dinheiro'?`<input id="ol_troco" placeholder="Troco para quanto? (opcional)" style="${olInp()}margin-top:10px">`:''}
      <textarea id="ol_obs" placeholder="Observação (opcional)" style="${olInp()}margin-top:10px;min-height:60px"></textarea>
    </div>
