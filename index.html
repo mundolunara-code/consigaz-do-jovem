@@ -2303,7 +2303,7 @@ let MAP_VIEW=null, MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], D
 RENDER.mapa=function(){
   setTimeout(()=>geoPendentes(false),400);
   setTimeout(areasReaisAuto,800);
-  const tabs=[['operacao','Operação'],['ruas','Ruas'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
+  const tabs=[['operacao','Operação'],['ruas','Panfletagem / Ruas'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
   $('#content').innerHTML=`
    <div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${tabs.map(([k,l])=>`<button class="${MAP_TAB===k?'active':''}" onclick="mapTab('${k}')">${l}</button>`).join('')}</div>
    <div class="mapa-wrap"><div id="mapCanvas" class="mapa-canvas"></div><div id="mapPanel" class="mapa-panel"></div></div>`;
@@ -2321,7 +2321,7 @@ function initMapa(){
   else if(MAP_TAB==='calor')layerCalor();
   else if(MAP_TAB==='comercial'||MAP_TAB==='radar')layerClientes();
   else if(MAP_TAB==='areas')enableDraw();
-  else if(MAP_TAB==='ruas')layerRuas();
+  else if(MAP_TAB==='ruas'){ruasDoCache();layerRuas();}
   renderMapPanel();
   fixMapSize();
 }
@@ -2396,41 +2396,69 @@ async function ruasCarregar(){
     const j=await r.json();const por={};
     (j.elements||[]).forEach(w=>{const nome=w.tags&&w.tags.name;if(!nome||!w.geometry)return;const k=normRua(nome);if(!k)return;(por[k]=por[k]||{nome,k,linhas:[]}).linhas.push(w.geometry.map(p=>[p.lat,p.lon]));});
     RUAS.ruas=Object.values(por);RUAS.chave=g.nome;
+    try{localStorage.setItem('gas_ruas_cache',JSON.stringify({chave:RUAS.chave,area:RUAS.area,ruas:RUAS.ruas}));}catch(e){}
     if(!RUAS.ruas.length)RUAS.erro='Nenhuma rua com nome encontrada nessa área.';
   }catch(e){RUAS.erro='Não consegui carregar as ruas: '+e.message+'. Tente de novo em 1 minuto.';}
   RUAS.carregando=false;if(CURRENT==='mapa'&&MAP_TAB==='ruas')RENDER.mapa();}
-function ruasResumo(){const ent=ruasEntregues();const com=[],sem=[];RUAS.ruas.forEach(r=>{const e=ent[r.k];if(e)com.push({...r,pedidos:e.pedidos,clientes:e.clientes.size});else sem.push(r);});
-  com.sort((a,b)=>b.pedidos-a.pedidos);sem.sort((a,b)=>a.nome.localeCompare(b.nome));return{com,sem};}
+/* panfletagem: registros por rua (fica na nuvem) */
+function panflCfg(){DB.config.panfletagem=DB.config.panfletagem||{};return DB.config.panfletagem;}
+function panflDe(k){return (panflCfg()[k]||[]);}
+function ruaMetros(r){let m=0;r.linhas.forEach(l=>{for(let i=1;i<l.length;i++){const a=l[i-1],b=l[i];const dy=(b[0]-a[0])*111320,dx=(b[1]-a[1])*111320*Math.cos(a[0]*Math.PI/180);m+=Math.sqrt(dx*dx+dy*dy);}});return Math.round(m);}
+function ruaCasas(r){return Math.max(2,Math.round(ruaMetros(r)/10*2*0.7));} // ~1 casa a cada 10 m dos 2 lados, 70% ocupado
+function clientesNovosDepois(k,data){return DB.clientes.filter(c=>normRua(c.endereco)===k&&(primeiraCompra(c.id)||'')>=data).length;}
+function ruasResumo(){const ent=ruasEntregues();const com=[],pan=[],sem=[];
+  RUAS.ruas.forEach(r=>{const e=ent[r.k];const pf=panflDe(r.k);const ult=pf.length?pf[pf.length-1]:null;
+    const x={...r,pedidos:e?e.pedidos:0,clientes:e?e.clientes.size:0,metros:ruaMetros(r),casas:ruaCasas(r),panfl:pf,ult,novos:ult?clientesNovosDepois(r.k,pf[0].data):0};
+    if(e)com.push(x);else if(ult)pan.push(x);else sem.push(x);});
+  com.sort((a,b)=>b.pedidos-a.pedidos);pan.sort((a,b)=>(b.ult.data||'').localeCompare(a.ult.data||''));sem.sort((a,b)=>b.casas-a.casas);return{com,pan,sem};}
+function ruaPopup(r,tipo){return`<b>${esc(r.nome)}</b><br>${tipo==='com'?`🟢 ${r.pedidos} pedido(s) · ${r.clientes} cliente(s)`:tipo==='pan'?`🔵 Panfletada ${fmtDate(r.ult.data)}${r.panfl.length>1?' ('+r.panfl.length+'x)':''}`:'🔴 Nunca entregamos'}<br><span style="color:#666">~${r.metros} m · ~${r.casas} casas</span>${r.panfl.length?`<br>Último: ${esc(r.ult.por||'')}${r.ult.qtd?' · '+r.ult.qtd+' panfletos':''}`:''}<br><button onclick="ruaPanfletar('${r.k.replace(/'/g,'')}')" style="margin-top:6px;padding:6px 10px;border-radius:8px;border:0;background:#5b3fd1;color:#fff;font-weight:700;cursor:pointer">📄 Marcar panfletada</button>`;}
 function layerRuas(){
-  if(!RUAS.ruas.length)return;const {com,sem}=ruasResumo();const grp=L.featureGroup();
-  sem.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#e01e26',weight:4,opacity:.75}).addTo(grp).bindPopup(`<b>${esc(r.nome)}</b><br>🔴 Ainda não entregamos`)));
-  com.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#12a150',weight:6,opacity:.9}).addTo(grp).bindPopup(`<b>${esc(r.nome)}</b><br>🟢 ${r.pedidos} pedido(s) · ${r.clientes} cliente(s)`)));
+  if(!RUAS.ruas.length)return;const {com,pan,sem}=ruasResumo();const grp=L.featureGroup();
+  sem.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#e01e26',weight:5,opacity:.8}).addTo(grp).bindPopup(ruaPopup(r,'sem'))));
+  pan.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#5b3fd1',weight:6,opacity:.9,dashArray:'8 5'}).addTo(grp).bindPopup(ruaPopup(r,'pan'))));
+  com.forEach(r=>r.linhas.forEach(l=>L.polyline(l,{color:'#12a150',weight:6,opacity:.9}).addTo(grp).bindPopup(ruaPopup(r,'com'))));
   grp.addTo(MAP);
   DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const n=DB.vendas.filter(v=>v.clienteId===c.id&&v.status!=='Cancelado').length;if(!n)return;L.circleMarker(ll,{radius:5,color:'#fff',weight:2,fillColor:'#12307f',fillOpacity:1}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(c.endereco||'')}<br>${n} pedido(s)`);});
   if(RUAS._fit!==RUAS.chave){try{MAP.fitBounds(grp.getBounds(),{padding:[20,20]});}catch(e){}RUAS._fit=RUAS.chave;}
 }
-function ruaFoco(nome){const r=RUAS.ruas.find(x=>x.nome===nome);if(!r||!MAP)return;try{MAP.fitBounds(L.featureGroup(r.linhas.map(l=>L.polyline(l))).getBounds(),{maxZoom:17,padding:[30,30]});}catch(e){}}
-function ruasCopiar(){const {sem}=ruasResumo();copiarTexto('Ruas sem entrega — '+RUAS.chave+'\n'+sem.map(r=>'• '+r.nome).join('\n'));}
+function ruaFoco(nome){const r=RUAS.ruas.find(x=>x.nome===nome||x.k===nome);if(!r||!MAP)return;try{MAP.fitBounds(L.featureGroup(r.linhas.map(l=>L.polyline(l))).getBounds(),{maxZoom:17,padding:[30,30]});}catch(e){}}
+function ruaPanfletar(k){const r=RUAS.ruas.find(x=>x.k===k);if(!r)return;try{MAP&&MAP.closePopup();}catch(e){}
+  modal('📄 Panfletagem — '+esc(r.nome),`<div class="form-grid">
+     <div class="field"><label>Data</label><input type="date" id="pf_data" value="${today()}"></div>
+     <div class="field"><label>Quem panfletou</label><input id="pf_por" value="${esc(USER?USER.nome:'')}"></div>
+     <div class="field"><label>Quantos panfletos (opcional)</label><input type="number" id="pf_qtd" placeholder="~${ruaCasas(r)}"></div>
+     <div class="field"><label>Observação</label><input id="pf_obs" placeholder="Ex.: rua toda, só lado par..."></div></div>
+   ${panflDe(k).length?`<div style="font-size:12px;color:var(--muted);margin-top:6px">Já panfletada: ${panflDe(k).map(x=>fmtDate(x.data)+(x.por?' ('+esc(x.por)+')':'')).join(', ')}</div>`:''}`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button>${panflDe(k).length?`<button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="ruaPanflDesfazer('${k}')">Desfazer último</button>`:''}<button class="btn btn-primary btn-sm" onclick="ruaPanflSalvar('${k}')">Salvar</button>`);}
+function ruaPanflSalvar(k){const pc=panflCfg();pc[k]=[...(pc[k]||[]),{data:$('#pf_data').value||today(),por:$('#pf_por').value,qtd:+$('#pf_qtd').value||0,obs:$('#pf_obs').value,nome:(RUAS.ruas.find(x=>x.k===k)||{}).nome||k}];DB.config.panfletagem={...pc};save();closeModal();toast('Rua marcada como panfletada','ok');RENDER.mapa();}
+function ruaPanflDesfazer(k){const pc=panflCfg();pc[k]=(pc[k]||[]).slice(0,-1);if(!pc[k].length)delete pc[k];DB.config.panfletagem={...pc};save();closeModal();toast('Registro removido','ok');RENDER.mapa();}
+function ruasCopiar(){const {sem}=ruasResumo();copiarTexto('Ruas para panfletar — '+RUAS.chave+'\n'+sem.map(r=>'☐ '+r.nome+' (~'+r.casas+' casas)').join('\n')+'\n\nTotal: ~'+sem.reduce((a,r)=>a+r.casas,0)+' casas');}
+function ruasImprimir(){const {sem}=ruasResumo();printHTML(`<div class="emp">Panfletagem</div><div class="c b">${esc(RUAS.chave)} · ${fmtDate(today())}</div><div class="hr2"></div><table>${sem.map(r=>`<tr><td>☐ ${esc(r.nome)}</td><td class="r">~${r.casas}</td></tr>`).join('')}</table><div class="hr2"></div><table><tr class="tot"><td>Casas</td><td class="r">~${sem.reduce((a,r)=>a+r.casas,0)}</td></tr></table><div style="height:10mm"></div>`,'Panfletagem');}
+function ruasDoCache(){if(RUAS.ruas.length)return;try{const c=JSON.parse(localStorage.getItem('gas_ruas_cache')||'null');if(c&&c.ruas){RUAS.ruas=c.ruas;RUAS.chave=c.chave;RUAS.area=c.area||'';}}catch(e){}}
 function ruasPainelHTML(){
   const opts=(DB.areas||[]).filter(a=>a.poligono&&a.poligono.length>=3&&!areaEhExemplo(a));
-  let h=`<div class="card pad"><div class="section-title"><h2>🛣️ Ruas: onde entregamos</h2></div>
+  let h=`<div class="card pad"><div class="section-title"><h2>📄 Panfletagem</h2></div>
     <div class="field"><label>Área</label><select onchange="RUAS.area=this.value" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"><option value="">Área visível do mapa (dê zoom no bairro)</option>${opts.map(a=>`<option value="${a.id}" ${RUAS.area===a.id?'selected':''}>${esc(a.nome)}</option>`).join('')}</select></div>
     <button class="btn btn-primary btn-sm btn-block" ${RUAS.carregando?'disabled':''} onclick="ruasCarregar()">${RUAS.carregando?'Carregando ruas...':'🛣️ Carregar ruas'}</button>
     ${RUAS.erro?`<div style="font-size:12px;color:var(--red);margin-top:8px">${esc(RUAS.erro)}</div>`:''}</div>`;
-  if(!RUAS.ruas.length)return h+`<div class="card pad" style="font-size:12.5px;color:var(--muted)">Escolha uma área (ou dê zoom num bairro) e toque em <b>Carregar ruas</b>. As ruas com entrega ficam <b style="color:#12a150">verdes</b> e as sem entrega <b style="color:#e01e26">vermelhas</b>.</div>`;
-  const {com,sem}=ruasResumo();const tot=com.length+sem.length;const pct=tot?Math.round(com.length/tot*100):0;
-  const f=(RUAS.filtro||'').toLowerCase();
+  if(!RUAS.ruas.length)return h+`<div class="card pad" style="font-size:12.5px;color:var(--muted);line-height:1.6">Escolha a área (ou dê zoom no bairro) e toque em <b>Carregar ruas</b>.<br>🟢 <b>verde</b> = já entregamos<br>🔵 <b>roxo tracejado</b> = panfletada<br>🔴 <b>vermelho</b> = falta panfletar<br>Toque numa rua pra marcar como panfletada.</div>`;
+  const {com,pan,sem}=ruasResumo();const tot=com.length+pan.length+sem.length;
+  const casasFalta=sem.reduce((a,r)=>a+r.casas,0);const novos=[...pan,...com].reduce((a,r)=>a+(r.novos||0),0);const viraram=com.filter(r=>r.panfl.length&&r.novos).length;
+  const pct=x=>tot?Math.round(x/tot*100):0;
   h+=`<div class="card pad"><b style="font-size:13px">${esc(RUAS.chave)}</b>
     <div class="stat-line"><span>🛣️ Ruas na área</span><b>${tot}</b></div>
-    <div class="stat-line"><span>🟢 Já entregamos</span><b>${com.length} (${pct}%)</b></div>
-    <div class="stat-line"><span>🔴 Ainda não</span><b>${sem.length}</b></div>
-    <div style="height:8px;border-radius:6px;background:#fdeaea;overflow:hidden;margin-top:6px"><div style="height:100%;width:${pct}%;background:#12a150"></div></div></div>
-   <div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px;color:var(--red)">🔴 Ruas sem entrega (${sem.length})</b><button class="btn btn-ghost btn-sm" onclick="ruasCopiar()">Copiar lista</button></div>
+    <div class="stat-line"><span>🟢 Já entregamos</span><b>${com.length} (${pct(com.length)}%)</b></div>
+    <div class="stat-line"><span>🔵 Panfletadas</span><b>${pan.length} (${pct(pan.length)}%)</b></div>
+    <div class="stat-line"><span>🔴 Falta panfletar</span><b>${sem.length} · ~${casasFalta} casas</b></div>
+    ${novos?`<div class="stat-line"><span>🎉 Clientes novos após panfletagem</span><b style="color:var(--green)">${novos}${viraram?' · '+viraram+' rua(s) viraram verdes':''}</b></div>`:''}
+    <div style="display:flex;height:9px;border-radius:6px;overflow:hidden;margin-top:6px;background:#fdeaea"><div style="width:${pct(com.length)}%;background:#12a150"></div><div style="width:${pct(pan.length)}%;background:#5b3fd1"></div></div></div>
+   <div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap"><b style="font-size:13px;color:var(--red)">🔴 Falta panfletar (${sem.length})</b><span style="display:flex;gap:4px"><button class="btn btn-ghost btn-sm" onclick="ruasCopiar()">Copiar</button><button class="btn btn-ghost btn-sm" onclick="ruasImprimir()">🖨</button></span></div>
      <input placeholder="Filtrar rua..." value="${esc(RUAS.filtro)}" oninput="RUAS.filtro=this.value;const l=document.getElementById('ruasSemLista');if(l)l.innerHTML=ruasSemHTML();" style="width:100%;margin:8px 0;padding:8px;border:1.5px solid var(--line);border-radius:8px;box-sizing:border-box">
-     <div id="ruasSemLista" style="max-height:260px;overflow:auto">${ruasSemHTML()}</div></div>
-   <div class="card pad"><b style="font-size:13px;color:#12a150">🟢 Ruas que mais pedem</b>${com.slice(0,10).map(r=>`<div class="stat-line" style="cursor:pointer" onclick="ruaFoco('${esc(r.nome).replace(/'/g,'&#39;')}')"><span>${esc(r.nome)}</span><b>${r.pedidos} ped. · ${r.clientes} cli.</b></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma ainda.</p>'}</div>`;
+     <div id="ruasSemLista" style="max-height:280px;overflow:auto">${ruasSemHTML()}</div></div>
+   ${pan.length?`<div class="card pad"><b style="font-size:13px;color:#5b3fd1">🔵 Panfletadas (${pan.length})</b>${pan.map(r=>`<div class="stat-line" style="cursor:pointer;gap:6px" onclick="ruaFoco('${r.k}')"><span style="font-size:12.5px;flex:1">${esc(r.nome)}<div style="font-size:11px;color:var(--muted)">${fmtDate(r.ult.data)}${r.ult.por?' · '+esc(r.ult.por):''}${r.panfl.length>1?' · '+r.panfl.length+'x':''}${r.novos?' · <b style="color:var(--green)">'+r.novos+' cliente(s) novo(s)</b>':''}</div></span><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();ruaPanfletar('${r.k}')">📄</button></div>`).join('')}</div>`:''}
+   <div class="card pad"><b style="font-size:13px;color:#12a150">🟢 Ruas que mais pedem</b>${com.slice(0,10).map(r=>`<div class="stat-line" style="cursor:pointer" onclick="ruaFoco('${r.k}')"><span>${esc(r.nome)}${r.panfl.length&&r.novos?' <span style="font-size:11px;color:#5b3fd1">📄 veio da panfletagem</span>':''}</span><b>${r.pedidos} ped. · ${r.clientes} cli.</b></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma ainda.</p>'}</div>`;
   return h;}
-function ruasSemHTML(){const {sem}=ruasResumo();const f=(RUAS.filtro||'').toLowerCase();return sem.filter(r=>!f||r.nome.toLowerCase().includes(f)).map(r=>`<div class="stat-line" style="cursor:pointer;padding:6px 0" onclick="ruaFoco('${esc(r.nome).replace(/'/g,'&#39;')}')"><span style="font-size:12.5px">${esc(r.nome)}</span><span style="font-size:11px;color:var(--blue)">ver ›</span></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma 🎉</p>';}
+function ruasSemHTML(){const {sem}=ruasResumo();const f=(RUAS.filtro||'').toLowerCase();return sem.filter(r=>!f||r.nome.toLowerCase().includes(f)).map(r=>`<div class="stat-line" style="padding:6px 0;gap:6px"><span style="font-size:12.5px;flex:1;cursor:pointer" onclick="ruaFoco('${r.k}')">${esc(r.nome)}<div style="font-size:11px;color:var(--muted)">~${r.casas} casas · ${r.metros} m</div></span><button class="btn btn-sm" style="background:#5b3fd1;color:#fff" onclick="ruaPanfletar('${r.k}')">📄 Panfletei</button></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Nenhuma 🎉</p>';}
 function layerCalor(){const pts=[];DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const n=DB.vendas.filter(v=>v.clienteId===c.id&&v.status!=='Cancelado').length;if(n>0)pts.push([ll[0],ll[1],Math.min(1,n/6)]);});if(L.heatLayer&&pts.length)L.heatLayer(pts,{radius:35,blur:22,maxZoom:15}).addTo(MAP);}
 /* ---- desenhar área ---- */
 function enableDraw(){if(!MAP)return;MAP.on('click',onDrawClick);}
