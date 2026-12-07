@@ -775,8 +775,30 @@ RENDER.dashboard=function(){
 };
 
 /* ========== VENDAS (PDV) ========== */
+let PDV_SPLIT=[];
 let CART=[], PDV_CLIENT=null, PDV_PAY='Dinheiro', PDV_DESC=0, PDV_TAXA=0, PDV_ENTREGADOR='', PDV_TAXA_AUTO=false;
 function taxaGasDoPovo(cliId){const c=cliId?clienteById(cliId):null;const a=c?areaDoCliente(c):null;return (a&&+a.taxaGP)||+DB.config.taxaGdP||0;}
+function splitFalta(total){return Math.round((total-PDV_SPLIT.reduce((a,x)=>a+(+x.valor||0),0))*100)/100;}
+function splitHTML(total){
+  if(!PDV_SPLIT.length)PDV_SPLIT=[{forma:'Gás do Povo',valor:''},{forma:'PIX',valor:''}];
+  const formas=['Dinheiro','PIX','Cartão de débito','Cartão de crédito','Gás do Povo'];
+  const falta=splitFalta(total);
+  return `<div style="border:1.5px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px">
+    <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">Dividir pagamento</div>
+    ${PDV_SPLIT.map((x,i)=>`<div style="display:flex;gap:6px;margin-bottom:6px"><select onchange="PDV_SPLIT[${i}].forma=this.value;splitAtualiza()" style="flex:1;padding:8px;border:1.5px solid var(--line);border-radius:8px">${formas.map(f=>`<option ${x.forma===f?'selected':''}>${f}</option>`).join('')}</select><input type="number" step="0.01" inputmode="decimal" placeholder="0,00" value="${x.valor}" oninput="PDV_SPLIT[${i}].valor=this.value;splitResumo()" onchange="splitAtualiza()" style="width:105px;padding:8px;border:1.5px solid var(--line);border-radius:8px;text-align:right">${PDV_SPLIT.length>1?`<button class="btn btn-ghost btn-sm" onclick="PDV_SPLIT.splice(${i},1);renderCart()" title="Remover">✕</button>`:''}</div>`).join('')}
+    <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="PDV_SPLIT.push({forma:'Dinheiro',valor:''});renderCart()">＋ Outra forma</button>
+    <button class="btn btn-ghost btn-sm" onclick="splitCompletar()" title="Coloca o que falta na última forma">Completar o que falta</button></div>
+    <div id="splitResumo" style="margin-top:8px;font-size:13px;font-weight:700">${splitResumoTxt(total)}</div>
+  </div>`;}
+function splitResumoTxt(total){const f=splitFalta(total);const pago=Math.round((total-f)*100)/100;
+  if(Math.abs(f)<0.01)return`<span style="color:var(--green)">✅ Pago: ${money(pago)} — fecha certinho</span>`;
+  if(f>0)return`<span style="color:var(--amber-d,#8a5a00)">Pago: ${money(pago)} · Falta: ${money(f)}</span><div style="font-size:11.5px;font-weight:500;color:var(--muted)">O que faltar vira <b>fiado</b> do cliente — ou <a href="javascript:void(0)" onclick="splitDesconto()">dar ${money(f)} de desconto</a></div>`;
+  return`<span style="color:var(--red)">Passou ${money(-f)} do total</span>${PDV_SPLIT.some(x=>x.forma==='Dinheiro')?'<div style="font-size:11.5px;font-weight:500;color:var(--muted)">Se for dinheiro, a diferença é o troco.</div>':''}`;}
+function splitTotalAtual(){const sub=CART.reduce((s,i)=>s+i.unit*i.qtd,0);return Math.max(0,sub-PDV_DESC+PDV_TAXA);}
+function splitResumo(){const el=document.getElementById('splitResumo');if(el)el.innerHTML=splitResumoTxt(splitTotalAtual());}
+function splitAtualiza(){if(PDV_SPLIT.some(x=>x.forma==='Gás do Povo')&&!PDV_TAXA){const t=taxaGasDoPovo(PDV_CLIENT);if(t){PDV_TAXA=t;PDV_TAXA_AUTO=true;}}renderCart();}
+function splitCompletar(){const t=splitTotalAtual();const outros=PDV_SPLIT.slice(0,-1).reduce((a,x)=>a+(+x.valor||0),0);const ult=PDV_SPLIT[PDV_SPLIT.length-1];ult.valor=Math.max(0,Math.round((t-outros)*100)/100);renderCart();}
+function splitDesconto(){const f=splitFalta(splitTotalAtual());if(f>0){PDV_DESC=Math.round((PDV_DESC+f)*100)/100;renderCart();}}
 function pdvPagamento(f){PDV_PAY=f;if(f==='Gás do Povo'){const t=taxaGasDoPovo(PDV_CLIENT);if(t&&(!PDV_TAXA||PDV_TAXA_AUTO)){PDV_TAXA=t;PDV_TAXA_AUTO=true;}}else if(PDV_TAXA_AUTO){PDV_TAXA=0;PDV_TAXA_AUTO=false;}ajustaPrecosCart();renderCart();}
 RENDER.vendas=function(){
   const prods=DB.produtos;
@@ -840,6 +862,7 @@ function renderCart(){
   const sub=CART.reduce((s,i)=>s+i.unit*i.qtd,0);
   const total=Math.max(0,sub-PDV_DESC+PDV_TAXA);
   const pays=[['Dinheiro','money'],['PIX','pix'],['Cartão de débito','cart'],['Cartão de crédito','credit'],['Gás do Povo','shield'],['Fiado','clock'],['Misto','layers']];
+  const nomePay=p=>p==='Misto'?'Dividir pagamento':p;
   $('#cartFooter').innerHTML=`
     <div class="cart-total">
       <div class="ct-line"><span>Subtotal</span><b class="tnum">${money(sub)}</b></div>
@@ -848,11 +871,11 @@ function renderCart(){
       <div class="ct-line big"><span>Total</span><span class="tnum">${money(total)}</span></div>
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--muted);margin:14px 0 6px">Forma de pagamento</div>
-    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="pdvPagamento('${p}')">${ic(i)}${p}</button>`).join('')}</div>
-    ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5))}"></div>`:''}
+    <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="pdvPagamento('${p}')">${ic(i)}${nomePay(p)}</button>`).join('')}</div>
+    ${PDV_PAY==='Misto'?splitHTML(total):''}
+    ${PDV_PAY==='Fiado'||(PDV_PAY==='Misto'&&splitFalta(total)>0.009)?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5))}"></div>`:''}
     ${PDV_PAY==='Misto'&&fiadoCfg().acrescimoPct>0?`<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-bottom:8px">A parte que ficar no fiado leva o acréscimo do fiado.</div>`:''}
-    ${PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Valor pago agora (restante vira fiado)</label><input type="number" id="pdvPago" placeholder="0,00" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
-    ${PDV_PAY==='Gás do Povo'?`<div class="field" style="margin-bottom:8px"><label>Identificador / comprovante Gás do Povo (opcional)</label><input id="pdvGP" placeholder="Ex.: NIS, código da operação..." style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
+    ${PDV_PAY==='Gás do Povo'||(PDV_PAY==='Misto'&&PDV_SPLIT.some(x=>x.forma==='Gás do Povo'))?`<div class="field" style="margin-bottom:8px"><label>Identificador / comprovante Gás do Povo (opcional)</label><input id="pdvGP" placeholder="Ex.: NIS, código da operação..." style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
     <button class="btn btn-primary btn-block" style="margin-top:6px;padding:13px" onclick="finalizarVenda()">${ic('check')} Finalizar venda · ${money(total)}</button>`;
 }
 function finalizarVenda(){
@@ -861,9 +884,15 @@ function finalizarVenda(){
   let total=Math.max(0,sub-PDV_DESC+PDV_TAXA);
   let pagamentos=[],venc='';
   if(PDV_PAY==='Fiado'){pagamentos=[{forma:'Fiado',valor:total}];venc=$('#pdvVenc')?.value||'';}
-  else if(PDV_PAY==='Misto'){const pago=+($('#pdvPago')?.value)||0;const p=Math.min(pago,total);pagamentos=[];if(p>0)pagamentos.push({forma:'PIX',valor:p});if(total-p>0){const base=CART.reduce((s,i)=>s+i.unit*i.qtd,0)||1;const fat=CART.reduce((s,i)=>{const pr=prodById(i.produtoId);return s+(pr?precoFiadoDe(pr):i.unit)*i.qtd;},0)/base;const fiadoVal=Math.round((total-p)*fat*100)/100;pagamentos.push({forma:'Fiado',valor:fiadoVal});total=p+fiadoVal;}venc=$('#pdvVenc')?.value||'';}
+  else if(PDV_PAY==='Misto'){const linhas=PDV_SPLIT.filter(x=>+x.valor>0);const pagoT=linhas.reduce((a,x)=>a+(+x.valor),0);
+    if(!linhas.length){toast('Coloque o valor de cada forma de pagamento','err');return;}
+    if(pagoT-total>0.009&&!linhas.some(x=>x.forma==='Dinheiro')){toast('Os valores somam '+money(pagoT)+', mais que o total '+money(total)+'. Ajuste os valores.','err');return;}
+    let sobra=Math.max(0,pagoT-total);pagamentos=linhas.map(x=>({forma:x.forma,valor:Math.round(+x.valor*100)/100}));
+    if(sobra>0.009){const d=pagamentos.find(x=>x.forma==='Dinheiro');d.valor=Math.round((d.valor-sobra)*100)/100;}
+    const p=Math.min(pagoT,total);if(total-p>0.009){const base=CART.reduce((s,i)=>s+i.unit*i.qtd,0)||1;const fat=CART.reduce((s,i)=>{const pr=prodById(i.produtoId);return s+(pr?precoFiadoDe(pr):i.unit)*i.qtd;},0)/base;const fiadoVal=Math.round((total-p)*fat*100)/100;pagamentos.push({forma:'Fiado',valor:fiadoVal});total=p+fiadoVal;venc=$('#pdvVenc')?.value||'';}
+    PDV_SPLIT=[];}
   else pagamentos=[{forma:PDV_PAY,valor:total}];
-  const gpId=PDV_PAY==='Gás do Povo'?($('#pdvGP')?.value||''):'';
+  const gpId=(PDV_PAY==='Gás do Povo'||pagamentos.some(x=>x.forma==='Gás do Povo'))?($('#pdvGP')?.value||''):'';
   const c=PDV_CLIENT?clienteById(PDV_CLIENT):null;
   const numero=(DB.vendas.reduce((m,v)=>Math.max(m,v.numero||1000),1000))+1;
   const venda={id:uid(),numero,clienteId:PDV_CLIENT||null,itens:CART.map(i=>({...i})),subtotal:sub,desconto:PDV_DESC,taxaEntrega:PDV_TAXA,total,pagamentos,recebimentos:[],vencimento:venc,
@@ -872,7 +901,7 @@ function finalizarVenda(){
   // baixa estoque
   CART.forEach(i=>{const p=prodById(i.produtoId);if(p){p.estoque=Math.max(0,p.estoque-i.qtd);if(p.controlaVasilhame){p.cheios=Math.max(0,p.cheios-i.qtd);p.vazios+=i.qtd;}}});
   save();
-  CART=[];PDV_DESC=0;PDV_TAXA=0;PDV_TAXA_AUTO=false;PDV_PAY='Dinheiro';
+  CART=[];PDV_DESC=0;PDV_TAXA=0;PDV_TAXA_AUTO=false;PDV_PAY='Dinheiro';PDV_SPLIT=[];
   toast('Venda '+'#'+numero+' registrada!','ok');
   buildNav();RENDER.vendas();
   vendaOkModal(venda.id);
