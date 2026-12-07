@@ -513,7 +513,8 @@ function limparDemoDB(){
   const cxDemo=c=>c&&c.abertura&&c.abertura.operador==='Bruna Atendente'&&c.abertura.hora==='07:30'&&c.abertura.valorInicial===200;
   if(cxDemo(DB.caixaAtual))DB.caixaAtual=null;
   DB.caixas=(DB.caixas||[]).filter(c=>!cxDemo(c));
-  DB.usuarios=(DB.usuarios||[]).filter(u=>!(['u2','u3','u4'].includes(u.id)&&u.senha==='123'));
+  const demoU={u2:'Bruna Atendente',u3:'Carlos Financeiro',u4:'Jonas Entregador'};
+  DB.usuarios=(DB.usuarios||[]).filter(u=>!(demoU[u.id]&&demoU[u.id]===u.nome&&u.senha==='123'));
   (DB.produtos||[]).forEach(p=>{const e=SEED_EST[p.id];if(e&&p.estoque===e[0]&&(p.cheios||0)===e[1]&&(p.vazios||0)===e[2]){p.estoque=0;p.cheios=0;p.vazios=0;}});
   DB.config.demoLimpo=true;
 }
@@ -1801,7 +1802,7 @@ function formUsuario(id){
     save();closeModal();toast('Usuário salvo','ok');RENDER.usuarios();
   };
 }
-function delUsuario(id){confirmDel('Excluir este usuário?',()=>{DB.usuarios=DB.usuarios.filter(u=>u.id!==id);save();RENDER.usuarios();toast('Usuário excluído','ok');});}
+function delUsuario(id){confirmDel('Excluir este usuário?',()=>{DB.config.usuariosExcluidos=[...new Set([...(DB.config.usuariosExcluidos||[]),id])];DB.usuarios=DB.usuarios.filter(u=>u.id!==id);save();RENDER.usuarios();toast('Usuário excluído','ok');});}
 
 /* ========== CONFIGURAÇÕES ========== */
 RENDER.config=function(){
@@ -2448,7 +2449,7 @@ function cloudMerge(remoto,local){
     const bm={},lm={};(base[k]||[]).forEach(x=>{if(x&&x.id!=null)bm[x.id]=x;});(local[k]||[]).forEach(x=>{if(x&&x.id!=null)lm[x.id]=x;});
     const out=[],vistos={};
     (r[k]||[]).forEach(rx=>{if(!rx||rx.id==null){out.push(rx);return;}const id=rx.id;vistos[id]=1;const l=lm[id],b=bm[id];
-      if(l===undefined){if(b!==undefined&&jeq(b,rx))return;out.push(rx);}
+      if(l===undefined){if(k==='usuarios'&&!((local.config||{}).usuariosExcluidos||[]).includes(id)){out.push(rx);return;}if(b!==undefined&&jeq(b,rx))return;out.push(rx);}
       else out.push((b===undefined||!jeq(l,b))?l:rx);});
     (local[k]||[]).forEach(l=>{if(!l||l.id==null||vistos[l.id])return;const b=bm[l.id];if(b===undefined||!jeq(l,b))out.push(l);});
     r[k]=out;});
@@ -2470,6 +2471,7 @@ function cloudAplicar(dados){
 async function cloudPush(){
   if(!syncOn()||CLOUD_BUSY||!cloudDirty()||!lojaToken())return;CLOUD_BUSY=true;
   try{
+    {const base=cloudBase();if(base&&Array.isArray(base.usuarios)){const exc=DB.config.usuariosExcluidos||[];base.usuarios.forEach(u=>{if(u&&!DB.usuarios.some(x=>x.id===u.id)&&!exc.includes(u.id))DB.usuarios.push(u);});}}
     for(let tent=0;tent<3;tent++){
       const enviado=JSON.parse(JSON.stringify(DB));
       const r=await sbRpc('gas_erp_put',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_dados:enviado,p_base:cloudVer()||null});
@@ -2880,7 +2882,7 @@ if(!DB.config.waTemplates)DB.config.waTemplates={
 };
 DB.clientes.forEach(c=>{if(c.cpf==null)c.cpf='';if(c.nascimento==null)c.nascimento='';if(c.cep==null)c.cep='';if(c.lat==null)c.lat=null;if(c.lng==null)c.lng=null;if(c.estado==null)c.estado='';if(c.origem==null)c.origem='';});
 DB.produtos.forEach(p=>{if(!p.categoria)p.categoria='Outros';});
-if(!DB.config.demoLimpo)limparDemoDB();
+if(!DB.config.demoLimpo){if(DB.config.syncToken)DB.config.demoLimpo=true;else limparDemoDB();}
 if((DB.config.pixKey||'').replace(/\D/g,'')==='21993026719')DB.config.pixKey='';
 if(!DB.config.telDeposito2){DB.config.telefone='(21) 96777-3889';DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;DB.config.telDeposito2=true;}
 if(!DB.config.telDeposito1){const velho=['(21) 99302-6719','21993026719',''];if(velho.includes((DB.config.telefone||'').trim()))DB.config.telefone='(21) 96777-3889';const wp=(DB.config.whatsappPedidos||'').replace(/\D/g,'');if(!wp||wp==='21993026719')DB.config.whatsappPedidos='21967773889';DB.config.telDeposito1=true;}
