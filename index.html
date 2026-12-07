@@ -396,7 +396,7 @@ const ic=(k,cls='')=>`<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke
 /* ========== STORE ========== */
 const KEY='consigaz_erp_v1';
 let DB=null, USER=null;
-function save(){localStorage.setItem(KEY,JSON.stringify(DB));}
+function save(){localStorage.setItem(KEY,JSON.stringify(DB));try{agendarSync();}catch(e){}}
 function load(){const r=localStorage.getItem(KEY);if(r){try{DB=JSON.parse(r);return true;}catch(e){}}return false;}
 function seed(){
   const d=today(), y=new Date(); const dm=n=>{const x=new Date(y);x.setDate(x.getDate()-n);return isoLocal(x);};
@@ -1751,6 +1751,13 @@ RENDER.config=function(){
        <button class="btn btn-primary btn-sm btn-block" onclick="salvarTemplates()">Salvar mensagens</button>
      </div>
      <div class="card pad">
+       <div class="section-title"><h2>App do Entregador 🛵</h2></div>
+       <div id="syncStatus" style="font-size:12.5px;font-weight:600;margin-bottom:10px">${syncStatusTxt()}</div>
+       ${syncOn()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
+       <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
+       <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
+     </div>
+     <div class="card pad">
        <div class="section-title"><h2>Pedido Online 🌐</h2></div>
        <p style="font-size:12px;color:var(--muted);margin-bottom:10px">Compartilhe este link com seus clientes (Instagram, status do WhatsApp, panfleto). Eles montam o pedido e enviam direto pro seu WhatsApp.</p>
        <div class="field"><label>Link da página de pedidos</label><div style="display:flex;gap:6px"><input id="cf_pedirlink" readonly value="${esc(pedirLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarPedirLink()">Copiar</button></div></div>
@@ -1888,7 +1895,7 @@ function waTemplateRender(tpl,v){const c=clienteById(v.clienteId);return (tpl||'
 function enviarWhats(id,statusKey){const v=DB.vendas.find(x=>x.id===id);if(!v)return;const c=clienteById(v.clienteId);if(!c||!c.whatsapp){toast('Cliente sem WhatsApp cadastrado','err');return;}const tpl=(DB.config.waTemplates||{})[statusKey||v.status]||'';window.open(waLink(c.whatsapp,waTemplateRender(tpl,v)),'_blank');}
 
 /* ========== MAPA DE ENTREGAS ========== */
-let MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], DRAW_LAYER=null, COM_INI='', COM_FIM='';
+let MAP_VIEW=null, MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], DRAW_LAYER=null, COM_INI='', COM_FIM='';
 RENDER.mapa=function(){
   const tabs=[['operacao','Operação'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
   $('#content').innerHTML=`
@@ -1900,8 +1907,8 @@ function mapTab(k){MAP_TAB=k;DRAW_MODE=false;DRAW_PTS=[];RENDER.mapa();}
 function initMapa(){
   const el=$('#mapCanvas');if(!el)return;
   if(!window.L){el.innerHTML='<div style="padding:24px;text-align:center;color:var(--muted)">🌐 O mapa precisa de internet para carregar (OpenStreetMap). Verifique a conexão e recarregue.</div>';renderMapPanel();return;}
-  if(MAP){try{MAP.remove();}catch(e){}MAP=null;}
-  MAP=L.map(el).setView(DB.config.mapCenter,DB.config.mapZoom||12);
+  if(MAP){try{MAP_VIEW={c:MAP.getCenter(),z:MAP.getZoom()};MAP.remove();}catch(e){}MAP=null;}
+  MAP=L.map(el).setView(MAP_VIEW?[MAP_VIEW.c.lat,MAP_VIEW.c.lng]:DB.config.mapCenter,MAP_VIEW?MAP_VIEW.z:(DB.config.mapZoom||12));
   addBaseLayer(MAP);
   drawAreasLayer();
   if(MAP_TAB==='operacao')layerOperacao();
@@ -2069,12 +2076,13 @@ function abrirRota(id){const v=DB.vendas.find(x=>x.id===id);const c=clienteById(
 function finalizarEntregaMoto(id){const v=DB.vendas.find(x=>x.id===id);if(!v)return;setStatusPedido(v,'Entregue');stopGeoWatch(id);v.coordEntregador=null;save();toast('Entrega finalizada! 🎉','ok');RENDER.minhas();}
 
 /* ========== RASTREAMENTO PÚBLICO (link do cliente) ========== */
-function handleHashRoute(){const h=(location.hash||'');const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){olLoadCat();renderPedir();return true;}return false;}
+function handleHashRoute(){const h=(location.hash||'');const me=h.match(/#\/entregador\/([A-Za-z0-9_-]+)/);if(me){renderEntregadorApp(me[1]);return true;}const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){olLoadCat();renderPedir();return true;}return false;}
 function renderTracking(token){
   const v=(DB.vendas||[]).find(x=>x.token===token);
   const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';
   let host=document.getElementById('trackView');if(!host){host=document.createElement('div');host.id='trackView';document.body.appendChild(host);}
   host.style.cssText='position:fixed;inset:0;background:#0d1b2f;color:#fff;z-index:9999;overflow:auto;font-family:Inter,sans-serif';
+  if(syncOn()){renderTrackingRemote(token,host);return;}
   if(!v){host.innerHTML=`<div style="max-width:460px;margin:60px auto;padding:24px;text-align:center"><div style="font-size:44px">🛵</div><h2 style="margin:12px 0">Rastreamento indisponível</h2><p style="opacity:.8;font-size:14px;line-height:1.6">Este link de acompanhamento não está disponível neste dispositivo. O rastreamento ao vivo entre celulares diferentes precisa do servidor online (Supabase) conectado. Fale com o depósito para saber o status do seu pedido.</p></div>`;return;}
   const c=clienteById(v.clienteId);
   host.innerHTML=`<div style="max-width:520px;margin:0 auto;padding:20px">
@@ -2090,6 +2098,199 @@ function renderTracking(token){
     <p style="opacity:.6;font-size:12px;text-align:center;margin-top:14px">Atualize a página para ver a posição mais recente.</p>
   </div>`;
   if(window.L){setTimeout(()=>{try{const dest=(c&&c.lat!=null)?[c.lat,c.lng]:DB.config.mapCenter;const m=L.map('trkMap').setView(v.coordEntregador?[v.coordEntregador.lat,v.coordEntregador.lng]:dest,14);addBaseLayer(m);if(c&&c.lat!=null)L.marker([c.lat,c.lng]).addTo(m).bindPopup('Destino');if(v.coordEntregador)L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(m).bindPopup('Entregador');}catch(e){}},120);}
+}
+
+/* ========== SERVIDOR DE ENTREGAS (app do entregador + rastreio ao vivo) ==========
+   >>> PREENCHA OS 2 VALORES ABAIXO com os dados do Supabase do depósito <<<
+   (Supabase > Project Settings > API: Project URL e a chave publishable/anon)
+   Enquanto estiverem vazios, o sistema funciona só no aparelho (como antes). */
+const SYNC_SUPABASE_URL = '';
+const SYNC_SUPABASE_KEY = '';
+function syncOn(){return !!(SYNC_SUPABASE_URL&&SYNC_SUPABASE_KEY);}
+async function sbRpc(fn,args){
+  const h={'apikey':SYNC_SUPABASE_KEY,'Content-Type':'application/json'};
+  if(SYNC_SUPABASE_KEY.indexOf('eyJ')===0)h.Authorization='Bearer '+SYNC_SUPABASE_KEY;
+  const r=await fetch(SYNC_SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/'+fn,{method:'POST',headers:h,body:JSON.stringify(args)});
+  const t=await r.text();let j=null;try{j=t?JSON.parse(t):null;}catch(e){}
+  if(!r.ok)throw new Error((j&&(j.message||j.hint))||('erro '+r.status));
+  return j;
+}
+function lojaToken(){if(!DB.config.syncToken){const a=new Uint8Array(18);window.crypto.getRandomValues(a);DB.config.syncToken='loja_'+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.syncToken;}
+function baseUrl(){let base='https://consigaz-do-jovem.vercel.app/';try{if(location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base;}
+function entregadorLink(){return baseUrl()+'#/entregador/'+lojaToken();}
+function copiarTexto(txt){try{navigator.clipboard.writeText(txt);toast('Link copiado','ok');}catch(e){prompt('Copie o link:',txt);}}
+const ST_RANK={'Pedido recebido':0,'Preparando':1,'Saiu para entrega':2,'Entregue':3,'Cancelado':4};
+const ST_ATIVOS=['Pedido recebido','Preparando','Saiu para entrega'];
+let SYNC_BUSY=false,SYNC_LAST=null,SYNC_ERR='',SYNC_TIMER=null,SYNC_INNER=false;
+function agendarSync(){if(SYNC_INNER||!syncOn()||!USER)return;clearTimeout(SYNC_TIMER);SYNC_TIMER=setTimeout(syncEntregas,1500);}
+function vendaParaSync(v){const c=clienteById(v.clienteId);return{id:v.id,numero:v.numero,cliente:c?c.nome:'Cliente',telefone:(c&&(c.whatsapp||c.telefone))||v.telefone||'',endereco:v.endereco||enderecoCompleto(c)||'',referencia:(c&&c.referencia)||'',itens:(v.itens||[]).map(i=>i.qtd+'x '+i.nome).join(', '),total:v.total,pagamento:formaResumo(v),obs:v.obs||'',dest_lat:c&&c.lat!=null?String(c.lat):'',dest_lng:c&&c.lng!=null?String(c.lng):'',status:v.status,entregador:v.entregador||'',track_token:v.token};}
+async function syncEntregas(){
+  if(!syncOn()||!USER||SYNC_BUSY)return;SYNC_BUSY=true;
+  try{
+    const lista=DB.vendas.filter(v=>ST_ATIVOS.includes(v.status)||(v.sync&&!v.syncFim));
+    lista.forEach(v=>{if(!v.token)v.token='trk'+Math.random().toString(36).slice(2,12);});
+    const riders=entregadores().filter(u=>u.login&&u.senha).map(u=>({login:u.login,nome:u.nome,pin:u.senha}));
+    const r=await sbRpc('gas_sync',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_entregas:lista.map(vendaParaSync),p_entregadores:riders});
+    lista.forEach(v=>{v.sync=true;if(!ST_ATIVOS.includes(v.status))v.syncFim=true;});
+    let mudou=false;const avisos=[];
+    (r||[]).forEach(x=>{const v=DB.vendas.find(y=>y.id===x.id);if(!v)return;
+      if(x.entregador&&!v.entregador){v.entregador=x.entregador;const u=entregadores().find(u=>u.nome===x.entregador);v.entregadorId=u?u.id:null;mudou=true;}
+      if((ST_RANK[x.status]||0)>(ST_RANK[v.status]||0)){setStatusPedido(v,x.status);mudou=true;avisos.push('#'+v.numero+' → '+x.status);if(x.status==='Entregue')v.coordEntregador=null;}
+      if(x.lat!=null&&v.status==='Saiu para entrega'){const ts=x.pos_ts?isoLocal(new Date(x.pos_ts))+'T'+new Date(x.pos_ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):today()+'T'+nowTime();
+        if(!v.coordEntregador||v.coordEntregador.lat!==x.lat||v.coordEntregador.lng!==x.lng){v.coordEntregador={lat:x.lat,lng:x.lng,ts};mudou=true;}}
+      if(!ST_ATIVOS.includes(v.status)&&v.coordEntregador){v.coordEntregador=null;mudou=true;}
+    });
+    SYNC_INNER=true;save();SYNC_INNER=false;
+    SYNC_LAST=new Date();SYNC_ERR='';
+    if(avisos.length){try{beep();}catch(e){}toast('🛵 '+avisos.join(' · '),'ok');}
+    if(mudou)syncRefreshTela();
+    syncStatusUI();
+  }catch(e){SYNC_ERR=e.message||'sem conexão';syncStatusUI();}
+  finally{SYNC_BUSY=false;SYNC_INNER=false;}
+}
+function syncRefreshTela(){
+  if($('#modalBg')&&$('#modalBg').classList.contains('show'))return;
+  const a=document.activeElement;if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))return;
+  if(CURRENT==='mapa'){if(MAP_TAB==='operacao'&&!DRAW_MODE)RENDER.mapa();return;}
+  if(['entregas','dashboard','minhas'].includes(CURRENT)&&RENDER[CURRENT])RENDER[CURRENT]();
+}
+function syncStatusTxt(){if(!syncOn())return'⚪ Servidor desligado — o app do entregador e o rastreio ao vivo precisam do Supabase configurado.';if(SYNC_ERR)return'🔴 Sem conexão com o servidor: '+SYNC_ERR;if(SYNC_LAST)return'🟢 Conectado · última sincronização às '+SYNC_LAST.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});return'🟡 Conectando...';}
+function syncStatusUI(){const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusTxt();}
+setInterval(syncEntregas,12000);
+
+/* ========== APP DO ENTREGADOR (#/entregador/LOJA) ========== */
+let RD={token:'',login:'',pin:'',nome:'',loja:'',lista:[],watch:null,pos:null,lastSend:0,sentAt:null,wake:null,err:'',timer:null,gpsErr:''};
+function rdSalvo(){try{const s=JSON.parse(localStorage.getItem('gas_rider')||'{}');if(s.token===RD.token){RD.login=s.login||'';RD.pin=s.pin||'';}}catch(e){}}
+function rdHost(){const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';let h=document.getElementById('riderView');if(!h){h=document.createElement('div');h.id='riderView';document.body.appendChild(h);}h.style.cssText='position:fixed;inset:0;background:#0d1b2f;color:#fff;z-index:9999;overflow:auto;font-family:Inter,sans-serif';return h;}
+function renderEntregadorApp(token){
+  RD.token=token;const h=rdHost();
+  if(!syncOn()){h.innerHTML='<div style="max-width:460px;margin:60px auto;padding:24px;text-align:center"><div style="font-size:44px">🛵</div><h2>App do entregador</h2><p style="opacity:.8;line-height:1.6">O servidor do depósito ainda não foi ligado. Fale com o depósito.</p></div>';return;}
+  rdSalvo();if(!RD.login){rdLoginView();return;}
+  h.innerHTML='<div style="text-align:center;padding:80px 20px;opacity:.8">Carregando entregas...</div>';rdRefresh();
+}
+function rdInp(){return'width:100%;padding:14px;border-radius:12px;border:0;font-size:16px;margin-bottom:10px;box-sizing:border-box;color:#0f1a3a';}
+function rdLoginView(msg){
+  if(RD.timer){clearInterval(RD.timer);RD.timer=null;}rdPararGps();
+  rdHost().innerHTML=`<div style="max-width:420px;margin:0 auto;padding:40px 22px">
+    <div style="text-align:center;margin-bottom:24px"><div style="font-size:52px">🛵</div><h2 style="margin:8px 0">App do Entregador</h2><div style="opacity:.75;font-size:14px">Entre com o login e a senha que o depósito cadastrou pra você</div></div>
+    ${msg?`<div style="background:#e01e26;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-weight:700;font-size:14px">${esc(msg)}</div>`:''}
+    <input id="rd_login" placeholder="Login" autocapitalize="none" autocomplete="username" value="${esc(RD.login)}" style="${rdInp()}">
+    <input id="rd_pin" type="password" placeholder="Senha" autocomplete="current-password" style="${rdInp()}" onkeydown="if(event.key==='Enter')rdEntrar()">
+    <button id="rd_entrar" onclick="rdEntrar()" style="width:100%;padding:16px;border-radius:12px;background:#12a150;color:#fff;font-weight:800;font-size:17px;border:0">ENTRAR</button>
+  </div>`;
+}
+async function rdEntrar(){RD.login=($('#rd_login').value||'').trim();RD.pin=$('#rd_pin').value||'';if(!RD.login||!RD.pin){rdLoginView('Preencha login e senha');return;}const b=$('#rd_entrar');if(b){b.disabled=true;b.textContent='Entrando...';}await rdRefresh();}
+function rdSair(){localStorage.removeItem('gas_rider');RD.login='';RD.pin='';RD.nome='';RD.lista=[];rdLoginView();}
+async function rdRefresh(){
+  if(!RD.login)return;
+  try{
+    const r=await sbRpc('gas_rider_list',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin});
+    RD.nome=r.nome;RD.loja=r.loja||'';RD.lista=r.entregas||[];RD.err='';
+    localStorage.setItem('gas_rider',JSON.stringify({token:RD.token,login:RD.login,pin:RD.pin}));
+    if(!RD.timer)RD.timer=setInterval(rdRefresh,15000);
+    rdRender();rdGpsSync();
+  }catch(e){
+    if(/login invalido/i.test(e.message)){localStorage.removeItem('gas_rider');rdLoginView('Login ou senha incorretos');return;}
+    RD.err='Sem conexão — tentando de novo...';if(RD.nome)rdRender();else rdLoginView('Sem conexão com o servidor. Verifique a internet.');
+    if(!RD.timer&&RD.nome)RD.timer=setInterval(rdRefresh,15000);
+  }
+}
+function rdMinhasEmRota(){return RD.lista.filter(t=>t.status==='Saiu para entrega'&&t.entregador===RD.nome);}
+function rdTrackLink(t){return baseUrl()+'#/acompanhar/'+t.track_token;}
+function rdBtn(bg,txt,on){return`<button onclick="${on}" style="display:block;width:100%;padding:15px;border-radius:12px;border:0;background:${bg};color:#fff;font-weight:800;font-size:15px;margin-top:8px">${txt}</button>`;}
+function rdRender(){
+  const h=document.getElementById('riderView');if(!h||!RD.nome)return;
+  const emRota=rdMinhasEmRota().length;
+  const gps=emRota?(RD.gpsErr?`<div style="background:#e01e26;border-radius:10px;padding:10px;font-size:13px;font-weight:700">⚠️ ${esc(RD.gpsErr)}</div>`:`<div style="background:#12a150;border-radius:10px;padding:10px;font-size:13px;font-weight:700">📡 Localização ligada${RD.sentAt?' · enviada às '+RD.sentAt:''}</div><div style="font-size:12px;opacity:.7;margin-top:6px">Deixe esta tela aberta durante a entrega. Se bloquear o celular ou trocar de app, o rastreio pausa.</div>`):'';
+  h.innerHTML=`<div style="max-width:560px;margin:0 auto;padding:16px 14px 40px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><div style="font-size:12px;opacity:.7">${esc(RD.loja)}</div><b style="font-size:17px">Olá, ${esc(RD.nome)} 🛵</b></div><button onclick="rdSair()" style="background:#1d3256;color:#fff;border:0;border-radius:10px;padding:9px 12px;font-weight:700">Sair</button></div>
+    ${RD.err?`<div style="background:#e08a00;border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px">${esc(RD.err)}</div>`:''}
+    ${gps}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px"><b>${RD.lista.length} entrega(s)</b><button onclick="rdRefresh()" style="background:#1d3256;color:#fff;border:0;border-radius:10px;padding:8px 12px;font-weight:700">↻ Atualizar</button></div>
+    ${RD.lista.length?RD.lista.map(t=>{const minha=t.entregador===RD.nome;const cor=t.status==='Saiu para entrega'?'#12a150':t.status==='Preparando'?'#e08a00':'#1e56d6';
+      return`<div style="background:#12233d;border-radius:16px;padding:16px;margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">#${t.numero}</b><span style="background:${cor};border-radius:20px;padding:4px 10px;font-size:12px;font-weight:800">${esc(t.status)}</span></div>
+        <div style="font-size:16px;font-weight:800;margin-top:8px">${esc(t.cliente||'')}</div>
+        <div style="font-size:14px;opacity:.85;margin-top:4px">📍 ${esc(t.endereco||'—')}</div>
+        ${t.referencia?`<div style="font-size:13px;opacity:.7">↳ ${esc(t.referencia)}</div>`:''}
+        <div style="font-size:14px;margin-top:8px">📦 ${esc(t.itens||'')}</div>
+        <div style="font-size:14px;margin-top:4px">💰 <b>${money(+t.total||0)}</b> · ${esc(t.pagamento||'')}</div>
+        ${t.obs?`<div style="font-size:13px;opacity:.75;margin-top:4px">Obs: ${esc(t.obs)}</div>`:''}
+        <div style="margin-top:8px">
+        ${!t.entregador?rdBtn('#1e56d6','✋ ACEITAR ENTREGA',`rdAcao('${t.id}','aceitar')`):''}
+        ${minha&&t.status!=='Saiu para entrega'?rdBtn('#12307f','🛵 INICIAR ENTREGA',`rdAcao('${t.id}','iniciar')`):''}
+        ${minha&&t.status==='Saiu para entrega'?rdBtn('#128c43','🧭 ABRIR ROTA',`rdRota('${t.id}')`)+(t.telefone?rdBtn('#e08a00','💬 AVISAR CLIENTE',`rdAvisar('${t.id}')`)+`<a href="tel:${esc(t.telefone)}" style="display:block;text-align:center;padding:14px;border-radius:12px;background:#1d3256;color:#fff;font-weight:800;margin-top:8px;text-decoration:none">📞 LIGAR</a>`:'')+rdBtn('#12a150','✅ FINALIZAR ENTREGA',`rdAcao('${t.id}','finalizar')`):''}
+        </div></div>`;}).join(''):'<div style="text-align:center;opacity:.7;padding:40px 10px">Nenhuma entrega no momento.<br>A lista atualiza sozinha.</div>'}
+  </div>`;
+}
+function rdPosAtual(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude}),()=>res(null),{enableHighAccuracy:true,timeout:8000,maximumAge:20000});});}
+async function rdAcao(id,acao){
+  if(acao==='finalizar'&&!confirm('Confirmar que a entrega foi feita?'))return;
+  try{
+    let p=null;if(acao==='iniciar'){p=await rdPosAtual();if(p){RD.pos=p;}}
+    await sbRpc('gas_rider_acao',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin,p_id:id,p_acao:acao,p_lat:p?p.lat:null,p_lng:p?p.lng:null});
+    if(p){RD.lastSend=Date.now();RD.sentAt=nowTime();}
+    if(acao==='iniciar'&&!p)RD.gpsErr='Ative a localização do celular e permita para este site';
+    await rdRefresh();
+    if(acao==='iniciar'){const t=RD.lista.find(x=>x.id===id);if(t&&t.telefone&&confirm('Avisar o cliente no WhatsApp que saiu para entrega?'))rdAvisar(id);}
+  }catch(e){alert('Não foi possível: '+e.message);rdRefresh();}
+}
+function rdRota(id){const t=RD.lista.find(x=>x.id===id);if(!t)return;const dest=(t.dest_lat!=null&&t.dest_lng!=null)?(t.dest_lat+','+t.dest_lng):encodeURIComponent(t.endereco||'');window.open('https://www.google.com/maps/dir/?api=1&destination='+dest+'&travelmode=driving','_blank');}
+function rdAvisar(id){const t=RD.lista.find(x=>x.id===id);if(!t||!t.telefone)return;const msg=`🛵 Olá, ${t.cliente||''}! Seu pedido nº ${t.numero} saiu para entrega.\n\nAcompanhe em tempo real: ${rdTrackLink(t)}`;window.open(waLink(t.telefone,msg),'_blank');}
+function rdGpsSync(){
+  const ativas=rdMinhasEmRota();
+  if(!ativas.length){rdPararGps();return;}
+  rdWake();
+  if(RD.watch!=null||!navigator.geolocation)return;
+  RD.watch=navigator.geolocation.watchPosition(p=>{RD.pos={lat:p.coords.latitude,lng:p.coords.longitude};if(RD.gpsErr){RD.gpsErr='';rdRender();}rdEnviarPos();},
+    err=>{RD.gpsErr=err&&err.code===1?'Localização bloqueada — permita a localização para este site nas configurações do navegador':'Procurando sinal de GPS...';rdRender();},
+    {enableHighAccuracy:true,maximumAge:10000,timeout:30000});
+}
+async function rdEnviarPos(force){
+  if(!RD.pos)return;if(!force&&Date.now()-RD.lastSend<10000)return;RD.lastSend=Date.now();
+  for(const t of rdMinhasEmRota()){try{await sbRpc('gas_rider_acao',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin,p_id:t.id,p_acao:'posicao',p_lat:RD.pos.lat,p_lng:RD.pos.lng});RD.sentAt=nowTime();}catch(e){}}
+  const el=document.getElementById('riderView');if(el&&rdMinhasEmRota().length)rdRender();
+}
+function rdPararGps(){if(RD.watch!=null){try{navigator.geolocation.clearWatch(RD.watch);}catch(e){}RD.watch=null;}if(RD.wake){try{RD.wake.release();}catch(e){}RD.wake=null;}}
+async function rdWake(){try{if('wakeLock' in navigator&&!RD.wake&&document.visibilityState==='visible'){RD.wake=await navigator.wakeLock.request('screen');RD.wake.addEventListener('release',()=>{RD.wake=null;});}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&document.getElementById('riderView')&&RD.nome){rdRefresh();}});
+
+/* ========== RASTREIO AO VIVO (servidor) ========== */
+let TRK={map:null,rider:null,dest:null,timer:null,token:'',fit:false};
+async function renderTrackingRemote(token,host){
+  TRK.token=token;
+  let d=null;try{d=await sbRpc('gas_track',{p_track:token});}catch(e){d=undefined;}
+  if(d===undefined&&!TRK.map){host.innerHTML='<div style="max-width:460px;margin:60px auto;padding:24px;text-align:center"><div style="font-size:44px">📶</div><h2>Sem conexão</h2><p style="opacity:.8">Verifique a internet. Tentando de novo...</p></div>';}
+  if(d===null){host.innerHTML='<div style="max-width:460px;margin:60px auto;padding:24px;text-align:center"><div style="font-size:44px">🛵</div><h2 style="margin:12px 0">Link não encontrado</h2><p style="opacity:.8;font-size:14px;line-height:1.6">Este pedido não está mais em acompanhamento. Fale com o depósito pelo WhatsApp.</p></div>';return;}
+  if(d){
+    const passos=['Pedido recebido','Preparando','Saiu para entrega','Entregue'];const idx=passos.indexOf(d.status);
+    const titulo=d.status==='Entregue'?'Pedido entregue ✅':d.status==='Cancelado'?'Pedido cancelado':d.status==='Saiu para entrega'?'Seu pedido está a caminho':'Seu pedido está sendo preparado';
+    if(!TRK.map){
+      host.innerHTML=`<div style="max-width:520px;margin:0 auto;padding:20px">
+        <div style="text-align:center;padding:12px 0"><div style="font-size:40px">🛵</div><h2 id="trkTit" style="margin:8px 0"></h2><div style="opacity:.85">${esc(d.loja||'')}</div></div>
+        <div id="trkMap" style="height:300px;border-radius:16px;overflow:hidden;margin-bottom:14px;background:#12233d"></div>
+        <div id="trkInfo" style="background:#12233d;border-radius:14px;padding:16px;font-size:14px;line-height:1.9"></div>
+        <p style="opacity:.6;font-size:12px;text-align:center;margin-top:14px">A posição atualiza sozinha a cada 15 segundos.</p></div>`;
+      if(window.L){TRK.map=L.map('trkMap',{zoomControl:true}).setView(DB.config.mapCenter,13);addBaseLayer(TRK.map);}
+    }
+    const tit=document.getElementById('trkTit');if(tit)tit.textContent=titulo;
+    const info=document.getElementById('trkInfo');
+    if(info)info.innerHTML=`<div style="display:flex;gap:6px;margin-bottom:10px">${passos.map((p,i)=>`<div style="flex:1;height:6px;border-radius:4px;background:${i<=idx?'#12a150':'#2a3d5e'}"></div>`).join('')}</div>
+      <div><b>Pedido:</b> #${d.numero}</div><div><b>Status:</b> ${esc(d.status)}</div>
+      <div><b>Destino:</b> ${esc(d.endereco||'')}</div>${d.entregador?`<div><b>Entregador:</b> ${esc(d.entregador)}</div>`:''}
+      ${d.pos_ts&&d.lat!=null?`<div style="opacity:.75;font-size:12.5px">Posição atualizada às ${new Date(d.pos_ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</div>`:''}`;
+    if(TRK.map){
+      const pts=[];
+      if(d.dest_lat!=null){const ll=[d.dest_lat,d.dest_lng];if(!TRK.dest)TRK.dest=L.marker(ll).addTo(TRK.map).bindPopup('Destino');else TRK.dest.setLatLng(ll);pts.push(ll);}
+      if(d.lat!=null&&d.status==='Saiu para entrega'){const ll=[d.lat,d.lng];if(!TRK.rider)TRK.rider=L.circleMarker(ll,{radius:10,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(TRK.map).bindPopup('Entregador');else TRK.rider.setLatLng(ll);pts.push(ll);}
+      else if(TRK.rider){TRK.map.removeLayer(TRK.rider);TRK.rider=null;}
+      if(pts.length&&!TRK.fit){if(pts.length>1)TRK.map.fitBounds(pts,{padding:[40,40],maxZoom:16});else TRK.map.setView(pts[0],15);TRK.fit=true;}
+      else if(TRK.rider)TRK.map.panTo(TRK.rider.getLatLng());
+      setTimeout(()=>{try{TRK.map.invalidateSize();}catch(e){}},150);
+    }
+    if(d.status==='Entregue'||d.status==='Cancelado'){clearInterval(TRK.timer);TRK.timer=null;return;}
+  }
+  if(!TRK.timer)TRK.timer=setInterval(()=>renderTrackingRemote(TRK.token,host),15000);
 }
 
 /* ========== PEDIDO ONLINE (público /pedir) ========== */
@@ -2292,6 +2493,7 @@ function doLogin(){
   buildNav();
   const first=NAV.flatMap(g=>g.items).find(allowed);
   CURRENT=first.id;go(first.id);
+  setTimeout(syncEntregas,300);
 }
 function logout(){USER=null;$('#app').style.display='none';$('#login').style.display='flex';$('#lgPass').value='';}
 $('#lgBtn').onclick=doLogin;
@@ -2400,10 +2602,10 @@ DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status
 save();
 
 // rotas públicas (#/acompanhar/TOKEN e #/pedir) — NÃO dependem de licença
-window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');if(tv||pv){if(tv)tv.remove();if(pv)pv.remove();location.reload();}}});
+window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0||h.indexOf('#/entregador/')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');const rv=document.getElementById('riderView');if(tv||pv||rv){if(tv)tv.remove();if(pv)pv.remove();if(rv)rv.remove();location.reload();}}});
 (function(){
   const h0=location.hash||'';
-  if(h0.indexOf('#/acompanhar/')===0||h0.indexOf('#/pedir')===0){handleHashRoute();return;}
+  if(h0.indexOf('#/acompanhar/')===0||h0.indexOf('#/pedir')===0||h0.indexOf('#/entregador/')===0){handleHashRoute();return;}
   gateLicenca(); // valida a licença antes de liberar o login do painel
 })();
 </script>
