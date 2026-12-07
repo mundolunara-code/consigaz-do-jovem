@@ -2385,14 +2385,13 @@ RENDER.minhas=function(){
       <div style="font-size:13px;color:var(--muted);margin-top:2px">📍 ${esc(v.endereco||enderecoCompleto(c)||'—')}</div>
       ${c?.referencia?`<div style="font-size:12.5px;color:var(--muted)">↳ ${esc(c.referencia)}</div>`:''}
       <div style="font-size:13px;margin-top:8px">📦 ${v.itens.map(i=>i.qtd+'x '+i.nome).join(', ')}</div>
-      <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="tag gray">${formaResumo(v)}</span><b class="tnum">${money(v.total)}</b>${c?.telefone?`<a href="tel:${esc(c.telefone)}" style="font-size:13px;color:var(--blue)">${esc(c.telefone)}</a>`:''}</div>
+      <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="tag gray">${formaResumo(v)}</span><b class="tnum">${money(v.total)}</b></div>
       ${v.obs?`<div style="font-size:12px;color:var(--muted);margin-top:6px">Obs: ${esc(v.obs)}</div>`:''}
       <div style="margin-top:14px">
         ${!mine2?`<button class="big-btn" style="background:var(--blue)" onclick="aceitarEntrega('${v.id}')">✋ ACEITAR ENTREGA</button>`:''}
         ${mine2&&v.status!=='Saiu para entrega'?`<button class="big-btn" style="background:var(--navy)" onclick="iniciarEntrega('${v.id}')">🛵 INICIAR ENTREGA</button>`:''}
         ${mine2&&v.status==='Saiu para entrega'?`
           <button class="big-btn" style="background:#128c43" onclick="abrirRota('${v.id}')">🧭 ABRIR ROTA</button>
-          <button class="big-btn" style="background:var(--amber)" onclick="enviarWhats('${v.id}','Saiu para entrega')">💬 AVISAR CLIENTE</button>
           <button class="big-btn" style="background:var(--green)" onclick="finalizarEntregaMoto('${v.id}')">✅ FINALIZAR ENTREGA</button>`:''}
       </div>
     </div>`;}).join(''):'<div class="empty">'+ic('truck')+'<h4>Nenhuma entrega no momento</h4><p>Quando houver pedidos para entrega, eles aparecem aqui.</p></div>'}
@@ -2463,7 +2462,7 @@ const ST_RANK={'Pedido recebido':0,'Preparando':1,'Saiu para entrega':2,'Entregu
 const ST_ATIVOS=['Pedido recebido','Preparando','Saiu para entrega'];
 let SYNC_BUSY=false,SYNC_LAST=null,SYNC_ERR='',SYNC_TIMER=null,SYNC_INNER=false;
 function agendarSync(){if(SYNC_INNER||!syncOn()||!USER)return;clearTimeout(SYNC_TIMER);SYNC_TIMER=setTimeout(syncEntregas,1500);}
-function vendaParaSync(v){const c=clienteById(v.clienteId);return{id:v.id,numero:v.numero,cliente:c?c.nome:'Cliente',telefone:(c&&(c.whatsapp||c.telefone))||v.telefone||'',endereco:v.endereco||enderecoCompleto(c)||'',referencia:(c&&c.referencia)||'',itens:(v.itens||[]).map(i=>i.qtd+'x '+i.nome).join(', '),total:v.total,pagamento:formaResumo(v),obs:v.obs||'',dest_lat:c&&c.lat!=null?String(c.lat):'',dest_lng:c&&c.lng!=null?String(c.lng):'',status:v.status,entregador:v.entregador||'',track_token:v.token};}
+function vendaParaSync(v){const c=clienteById(v.clienteId);return{id:v.id,numero:v.numero,cliente:c?c.nome:'Cliente',telefone:'',endereco:v.endereco||enderecoCompleto(c)||'',referencia:(c&&c.referencia)||'',itens:(v.itens||[]).map(i=>i.qtd+'x '+i.nome).join(', '),total:v.total,pagamento:formaResumo(v),obs:v.obs||'',dest_lat:c&&c.lat!=null?String(c.lat):'',dest_lng:c&&c.lng!=null?String(c.lng):'',status:v.status,entregador:v.entregador||'',track_token:v.token};}
 async function syncEntregas(){
   if(!syncOn()||!USER||SYNC_BUSY||!lojaToken())return;SYNC_BUSY=true;registrarPedidoToken();
   try{
@@ -2580,7 +2579,7 @@ function rdRender(){
         <div style="margin-top:8px">
         ${!t.entregador?rdBtn('#1e56d6','✋ ACEITAR ENTREGA',`rdAcao('${t.id}','aceitar')`):''}
         ${minha&&t.status!=='Saiu para entrega'?rdBtn('#12307f','🛵 INICIAR ENTREGA',`rdAcao('${t.id}','iniciar')`):''}
-        ${minha&&t.status==='Saiu para entrega'?rdBtn('#128c43','🧭 ABRIR ROTA',`rdRota('${t.id}')`)+(t.telefone?rdBtn('#e08a00','💬 AVISAR CLIENTE',`rdAvisar('${t.id}')`)+`<a href="tel:${esc(t.telefone)}" style="display:block;text-align:center;padding:14px;border-radius:12px;background:#1d3256;color:#fff;font-weight:800;margin-top:8px;text-decoration:none">📞 LIGAR</a>`:'')+rdBtn('#12a150','✅ FINALIZAR E RECEBER',`rdFinalizar('${t.id}')`):''}
+        ${minha&&t.status==='Saiu para entrega'?rdBtn('#128c43','🧭 ABRIR ROTA',`rdRota('${t.id}')`)+rdBtn('#12a150','✅ FINALIZAR E RECEBER',`rdFinalizar('${t.id}')`):''}
         </div></div>`;}).join(''):'<div style="text-align:center;opacity:.7;padding:40px 10px">Nenhuma entrega no momento.<br>A lista atualiza sozinha.</div>'}
   </div>`;
 }
@@ -2627,11 +2626,10 @@ async function rdAcao(id,acao,info){
     if(p){RD.lastSend=Date.now();RD.sentAt=nowTime();}
     if(acao==='iniciar'&&!p)RD.gpsErr='Ative a localização do celular e permita para este site';
     await rdRefresh();
-    if(acao==='iniciar'){const t=RD.lista.find(x=>x.id===id);if(t&&t.telefone&&confirm('Avisar o cliente no WhatsApp que saiu para entrega?'))rdAvisar(id);}
   }catch(e){alert('Não foi possível: '+e.message);rdRefresh();}
 }
 function rdRota(id){const t=RD.lista.find(x=>x.id===id);if(!t)return;const dest=(t.dest_lat!=null&&t.dest_lng!=null)?(t.dest_lat+','+t.dest_lng):encodeURIComponent(t.endereco||'');window.open('https://www.google.com/maps/dir/?api=1&destination='+dest+'&travelmode=driving','_blank');}
-function rdAvisar(id){const t=RD.lista.find(x=>x.id===id);if(!t||!t.telefone)return;const msg=`🛵 Olá, ${t.cliente||''}! Seu pedido nº ${t.numero} saiu para entrega.\n\nAcompanhe em tempo real: ${rdTrackLink(t)}`;window.open(waLink(t.telefone,msg),'_blank');}
+function rdAvisar_desativado(id){const t=RD.lista.find(x=>x.id===id);if(!t||!t.telefone)return;const msg=`🛵 Olá, ${t.cliente||''}! Seu pedido nº ${t.numero} saiu para entrega.\n\nAcompanhe em tempo real: ${rdTrackLink(t)}`;window.open(waLink(t.telefone,msg),'_blank');}
 function rdGpsSync(){
   const ativas=rdMinhasEmRota();
   if(!ativas.length&&!rdTurno()){rdPararGps();return;}
