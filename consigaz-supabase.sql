@@ -289,7 +289,14 @@ begin
           where coalesce((x->>'preco')::numeric,0) > 0),
     'a', (select coalesce(jsonb_agg(jsonb_build_array(x->>'nome', x->>'status', coalesce((x->>'taxa')::numeric,0),
                  coalesce((x->>'pedidoMin')::numeric,0), coalesce(x->'bairros','[]'::jsonb))), '[]'::jsonb)
-          from jsonb_array_elements(coalesce(d->'areas','[]'::jsonb)) x)
+          from jsonb_array_elements(coalesce(d->'areas','[]'::jsonb)) x),
+    'pr', jsonb_build_object(
+      'frete', coalesce((d#>>'{config,promocoes,freteGratisAcima}')::numeric, 0),
+      'combos', (select coalesce(jsonb_agg(jsonb_build_array(c->>'id', c->>'nome', (c->>'preco')::numeric,
+                   (select string_agg((i->>'qtd') || 'x ' || coalesce((select p->>'nome' from jsonb_array_elements(d->'produtos') p where p->>'id' = i->>'produtoId'), '?'), ' + ')
+                      from jsonb_array_elements(coalesce(c->'itens','[]'::jsonb)) i))), '[]'::jsonb)
+                 from jsonb_array_elements(coalesce(d#>'{config,promocoes,combos}','[]'::jsonb)) c
+                 where coalesce((c->>'ativo')::boolean, true) and coalesce((c->>'preco')::numeric,0) > 0))
   );
 end $$;
 
@@ -300,6 +307,7 @@ declare
   v_loja uuid; d jsonb; fone text; nome text; cli jsonb; cli_id text;
   itens jsonb := '[]'::jsonb; it jsonb; prod jsonb; qtd int; subtotal numeric := 0; taxa numeric := 0;
   num int; venda jsonb; area jsonb; bairro text; pag text; pgs jsonb; agora timestamp; ende text; venc text := '';
+  combo jsonb; ci jsonb; cheio numeric; cp numeric; frete_gratis numeric; acum numeric; ncomp int; k int; cq int; un numeric;
   plat jsonb; plng jsonb;
 begin
   select e.loja_id, e.dados into v_loja, d from gas_erp_dados e join gas_lojas l on l.id = e.loja_id
@@ -313,6 +321,33 @@ begin
   for it in select * from jsonb_array_elements(coalesce(p->'itens','[]'::jsonb)) loop
     qtd := least(greatest(coalesce((it->>'qtd')::int, 0), 0), 50);
     if qtd = 0 then continue; end if;
+    -- combo da promoção: vira os produtos dele com o desconto distribuído
+    combo := null;
+    select c into combo from jsonb_array_elements(coalesce(d#>'{config,promocoes,combos}','[]'::jsonb)) c
+      where c->>'id' = it->>'produtoId' and coalesce((c->>'ativo')::boolean, true) and coalesce((c->>'preco')::numeric,0) > 0 limit 1;
+    if combo is not null then
+      cheio := 0;
+      for ci in select * from jsonb_array_elements(coalesce(combo->'itens','[]'::jsonb)) loop
+        select coalesce((pp->>'preco')::numeric,0) into cp from jsonb_array_elements(d->'produtos') pp where pp->>'id' = ci->>'produtoId';
+        cheio := cheio + coalesce(cp,0) * coalesce((ci->>'qtd')::int,1);
+      end loop;
+      if cheio <= 0 then continue; end if;
+      acum := 0; ncomp := jsonb_array_length(coalesce(combo->'itens','[]'::jsonb)); k := 0;
+      for ci in select * from jsonb_array_elements(coalesce(combo->'itens','[]'::jsonb)) loop
+        k := k + 1;
+        prod := null;
+        select pp into prod from jsonb_array_elements(d->'produtos') pp where pp->>'id' = ci->>'produtoId';
+        if prod is null then continue; end if;
+        cq := coalesce((ci->>'qtd')::int,1);
+        if k = ncomp then un := round(((combo->>'preco')::numeric - acum) / cq, 2);
+        else un := round((prod->>'preco')::numeric * (combo->>'preco')::numeric / cheio, 2); end if;
+        acum := acum + un * cq;
+        itens := itens || jsonb_build_array(jsonb_build_object('produtoId', prod->>'id', 'nome', prod->>'nome',
+                   'qtd', qtd * cq, 'unit', un, 'combo', combo->>'nome'));
+      end loop;
+      subtotal := subtotal + qtd * (combo->>'preco')::numeric;
+      continue;
+    end if;
     prod := null;
     select x into prod from jsonb_array_elements(coalesce(d->'produtos','[]'::jsonb)) x
       where x->>'id' = it->>'produtoId' and coalesce((x->>'preco')::numeric,0) > 0 limit 1;
@@ -328,6 +363,8 @@ begin
     where bairro <> '' and exists (select 1 from jsonb_array_elements_text(coalesce(x->'bairros','[]'::jsonb)) b
                                    where lower(trim(b)) = bairro) limit 1;
   taxa := coalesce((area->>'taxa')::numeric, 0);
+  frete_gratis := coalesce((d#>>'{config,promocoes,freteGratisAcima}')::numeric, 0);
+  if frete_gratis > 0 and subtotal >= frete_gratis then taxa := 0; end if;
 
   plat := case when jsonb_typeof(p->'lat') = 'number' then p->'lat' else 'null'::jsonb end;
   plng := case when jsonb_typeof(p->'lng') = 'number' then p->'lng' else 'null'::jsonb end;

@@ -1281,6 +1281,7 @@ RENDER.fiado=function(){
    <div class="kpis" id="fiadoKpis"></div>
    <div class="toolbar" style="flex-wrap:wrap;gap:8px">
      <div style="display:flex;gap:6px;flex-wrap:wrap;order:2;margin-left:auto">
+       ${(()=>{const n=cobrancaGrupos().length;return n?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="fiadoCobrancaLote()">📲 Cobrar atrasados (${n})</button>`:'';})()}
        <button class="btn btn-ghost btn-sm" onclick="fiadoRegras()">⚙️ Juros e prazo</button>
        <button class="btn btn-ghost btn-sm" onclick="fiadoPrecos()">🏷️ Preços do fiado</button>
      </div>
@@ -1356,6 +1357,23 @@ function receberFiado(id){
   };
 }
 
+function cobrancaGrupos(){
+  const g={};vendasEmAberto().filter(v=>statusFiado(v)==='atrasado'&&v.clienteId).forEach(v=>{(g[v.clienteId]=g[v.clienteId]||[]).push(v);});
+  return Object.entries(g).map(([cid,vs])=>({c:clienteById(cid),vs:vs.sort((a,b)=>(a.vencimento||'').localeCompare(b.vencimento||'')),total:vs.reduce((s,v)=>s+devidoFiado(v),0),juros:vs.reduce((s,v)=>s+jurosFiado(v),0)}))
+    .filter(x=>x.c).sort((a,b)=>b.total-a.total);
+}
+function cobrancaMsg(x){const nome=(x.c.nome||'').split(' ')[0];
+  const linhas=x.vs.map(v=>`• Pedido #${v.numero} de ${fmtDate(v.data)} — ${money(devidoFiado(v))}${v.vencimento?' (venceu '+fmtDate(v.vencimento)+')':''}`);
+  const pix=(DB.config.pixKey||'').trim();
+  return `Olá, ${nome}! Tudo bem? Aqui é do ${DB.config.empresa||'depósito'}. 😊\n\nPassando pra lembrar do que está em aberto:\n${linhas.join('\n')}\n\n*Total: ${money(x.total)}*${x.juros>0?' (já com '+money(x.juros)+' de juros pelo atraso)':''}${pix?'\n\nPIX: '+pix:''}\n\nQualquer dúvida é só chamar. Obrigado! 💙`;}
+function fiadoCobrancaLote(){
+  const l=cobrancaGrupos();const hoje=today();
+  modal('📲 Cobrar atrasados',`<p style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Toque em <b>Enviar</b> em cada cliente (ou em <b>Próximo</b>). O WhatsApp abre com a mensagem pronta; é só mandar. Quem já foi cobrado hoje fica marcado ✅.</p>
+   ${l.map(x=>{const ok=x.c.cobradoEm===hoje;return`<div class="stat-line" style="gap:10px;${ok?'opacity:.55':''}"><div style="flex:1"><b>${ok?'✅ ':''}${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">${x.vs.length} compra(s) · desde ${fmtDate(x.vs[0].vencimento)}${(x.c.whatsapp||x.c.telefone)?'':' · <b style="color:var(--red)">sem WhatsApp</b>'}</div></div><b class="tnum" style="color:var(--red)">${money(x.total)}</b>${(x.c.whatsapp||x.c.telefone)?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="cobrarCliente('${x.c.id}')">📲 Enviar</button>`:''}</div>`;}).join('')||'<p>Ninguém atrasado. 🎉</p>'}`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal();RENDER.fiado()">Fechar</button>${l.some(x=>x.c.cobradoEm!==hoje&&(x.c.whatsapp||x.c.telefone))?`<button class="btn btn-primary btn-sm" onclick="cobrarProximo()">▶️ Próximo</button>`:''}`,true);
+}
+function cobrarCliente(cid){const x=cobrancaGrupos().find(g=>g.c.id===cid);if(!x)return;window.open(waLink(x.c.whatsapp||x.c.telefone,cobrancaMsg(x)),'_blank');x.c.cobradoEm=today();save();fiadoCobrancaLote();}
+function cobrarProximo(){const x=cobrancaGrupos().find(g=>g.c.cobradoEm!==today()&&(g.c.whatsapp||g.c.telefone));if(!x){toast('Todos já foram cobrados hoje ✅','ok');return;}cobrarCliente(x.c.id);}
 function fiadoRegras(){const c=fiadoCfg();
   modal('⚙️ Regras do fiado',`
    <div class="form-grid">
@@ -1829,6 +1847,24 @@ function formUsuario(id){
     save();closeModal();toast('Usuário salvo','ok');RENDER.usuarios();
   };
 }
+function promoCfg(){DB.config.promocoes=DB.config.promocoes||{freteGratisAcima:0,combos:[]};DB.config.promocoes.combos=DB.config.promocoes.combos||[];return DB.config.promocoes;}
+function promoFreteSalvar(){promoCfg().freteGratisAcima=Math.max(0,+$('#pr_frete').value||0);DB.config.promocoes={...DB.config.promocoes};save();toast('Frete grátis salvo','ok');RENDER.config();}
+function promoCombo(id){const pr=promoCfg();const x=id?pr.combos.find(c=>c.id===id):{nome:'',preco:'',itens:[{produtoId:(DB.produtos[0]||{}).id,qtd:1}]};
+  const linhas=[0,1,2].map(i=>{const it=(x.itens||[])[i]||{};return`<div style="display:flex;gap:6px;margin-bottom:6px"><select class="pc_prod" style="flex:1;padding:9px;border:1.5px solid var(--line);border-radius:10px"><option value="">—</option>${DB.produtos.map(p=>`<option value="${p.id}" ${it.produtoId===p.id?'selected':''}>${esc(p.nome)} (${money(p.preco)})</option>`).join('')}</select><input class="pc_qtd" type="number" min="1" value="${it.qtd||1}" style="width:70px;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`;}).join('');
+  modal(id?'Editar combo':'Novo combo',`<div class="field"><label>Nome do combo *</label><input id="pc_nome" value="${esc(x.nome)}" placeholder="Ex.: P13 + Água 20L"></div>
+    <div style="font-size:12.5px;font-weight:700;margin:6px 0">Produtos do combo</div>${linhas}
+    <div class="field"><label>Preço do combo (R$) *</label><input id="pc_preco" type="number" step="0.5" value="${x.preco||''}"></div>
+    <div id="pc_info" style="font-size:12px;color:var(--muted)"></div>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="promoComboSalvar('${id||''}')">Salvar combo</button>`);
+  const calc=()=>{const its=promoComboItens();const cheio=its.reduce((s,i)=>s+((prodById(i.produtoId)||{}).preco||0)*i.qtd,0);const pc=+$('#pc_preco').value||0;$('#pc_info').textContent=cheio?`Preço normal ${money(cheio)}${pc?' · desconto de '+money(Math.max(0,cheio-pc)):''}`:'';};
+  document.querySelectorAll('.pc_prod,.pc_qtd,#pc_preco').forEach(el=>el.addEventListener('input',calc));calc();}
+function promoComboItens(){const ps=[...document.querySelectorAll('.pc_prod')],qs=[...document.querySelectorAll('.pc_qtd')];return ps.map((p,i)=>({produtoId:p.value,qtd:Math.max(1,+qs[i].value||1)})).filter(i=>i.produtoId);}
+function promoComboSalvar(id){const nome=$('#pc_nome').value.trim(),preco=+$('#pc_preco').value||0,itens=promoComboItens();
+  if(!nome||!preco||!itens.length){toast('Preencha nome, produtos e preço','err');return;}
+  const pr=promoCfg();if(id){Object.assign(pr.combos.find(c=>c.id===id)||{},{nome,preco,itens});}else pr.combos.push({id:'combo_'+uid(),nome,preco,itens,ativo:true});
+  DB.config.promocoes={...pr,combos:[...pr.combos]};save();closeModal();toast('Combo salvo — já aparece no link de pedido','ok');RENDER.config();}
+function promoComboAtivo(id){const pr=promoCfg();const c=pr.combos.find(x=>x.id===id);if(c)c.ativo=c.ativo===false;DB.config.promocoes={...pr,combos:[...pr.combos]};save();RENDER.config();}
+function promoComboExcluir(id){confirmDel('Excluir este combo?',()=>{const pr=promoCfg();DB.config.promocoes={...pr,combos:pr.combos.filter(x=>x.id!==id)};save();RENDER.config();toast('Combo excluído','ok');});}
 function delUsuario(id){confirmDel('Excluir este usuário?',()=>{DB.config.usuariosExcluidos=[...new Set([...(DB.config.usuariosExcluidos||[]),id])];DB.usuarios=DB.usuarios.filter(u=>u.id!==id);save();RENDER.usuarios();toast('Usuário excluído','ok');});}
 
 /* ========== CONFIGURAÇÕES ========== */
@@ -1871,6 +1907,14 @@ RENDER.config=function(){
        ${syncOn()&&lojaToken()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
        <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
+     </div>
+     <div class="card pad">
+       <div class="section-title"><h2>🎁 Promoções do link de pedido</h2></div>
+       ${(()=>{const pr=c.promocoes||{};const cb=pr.combos||[];return`
+       <div class="field"><label>🚚 Frete grátis em pedidos acima de (R$) — 0 = desligado</label><div style="display:flex;gap:6px"><input type="number" id="pr_frete" value="${+pr.freteGratisAcima||0}" step="1" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="promoFreteSalvar()">Salvar</button></div></div>
+       <div style="font-weight:700;font-size:13px;margin:8px 0 6px">Combos</div>
+       ${cb.length?cb.map(x=>`<div class="stat-line" style="gap:8px"><span style="flex:1;${x.ativo===false?'opacity:.5':''}"><b>🎁 ${esc(x.nome)}</b> — ${money(+x.preco||0)}<div style="font-size:11.5px;color:var(--muted)">${(x.itens||[]).map(i=>i.qtd+'x '+esc((prodById(i.produtoId)||{}).nome||'?')).join(' + ')} · preço normal ${money((x.itens||[]).reduce((s,i)=>s+((prodById(i.produtoId)||{}).preco||0)*i.qtd,0))}${x.ativo===false?' · pausado':''}</div></span><button class="btn btn-ghost btn-sm" onclick="promoCombo('${x.id}')">✏️</button><button class="btn btn-ghost btn-sm" onclick="promoComboAtivo('${x.id}')">${x.ativo===false?'▶️':'⏸️'}</button><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="promoComboExcluir('${x.id}')">🗑️</button></div>`).join(''):'<p style="font-size:12px;color:var(--muted)">Nenhum combo ainda.</p>'}
+       <button class="btn btn-primary btn-sm btn-block" style="margin-top:8px" onclick="promoCombo()">＋ Novo combo</button>`;})()}
      </div>
      <div class="card pad">
        <div class="section-title"><h2>Pedido Online 🌐</h2></div>
@@ -2669,15 +2713,18 @@ function olSnap(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if
 function olRestore(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if(el&&OL_FORM[id])el.value=OL_FORM[id];});}
 function b64e(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 function b64d(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return decodeURIComponent(escape(atob(s)));}
-function catalogoPublico(){const c=DB.config;return{e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega']).filter(x=>x!=='Gás do Povo'),p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
-function olParseCat(j){return{empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco:+preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa:+taxa,pedidoMin:+pedidoMin,bairros,poligono:[],tempoMedio:0}))};}
+function promoLocal(){const pr=DB.config.promocoes||{};return{frete:+pr.freteGratisAcima||0,combos:(pr.combos||[]).filter(c=>c.ativo!==false&&+c.preco>0).map(c=>[c.id,c.nome,+c.preco,(c.itens||[]).map(i=>i.qtd+'x '+((prodById(i.produtoId)||{}).nome||'?')).join(' + ')])};}
+function catalogoPublico(){const c=DB.config;return{pr:promoLocal(),e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega']).filter(x=>x!=='Gás do Povo'),p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
+function olParseCat(j){const pr=j.pr||{};return{promo:{frete:+pr.frete||0,combos:(pr.combos||[]).map(([id,nome,preco,desc])=>({id,nome,preco:+preco,desc:desc||'',combo:true}))},empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco:+preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa:+taxa,pedidoMin:+pedidoMin,bairros,poligono:[],tempoMedio:0}))};}
 let OL_LOJA='';
 function olLoadCat(){OL_CAT=null;OL_SERVER=false;OL_LOJA='';const ml=(location.hash||'').match(/^#\/pedir\/l\/([A-Za-z0-9_-]+)/);if(ml){OL_LOJA=ml[1];return;}const m=(location.hash||'').match(/^#\/pedir\/([A-Za-z0-9_-]+)/);if(!m)return;try{OL_CAT=olParseCat(JSON.parse(b64d(m[1])));}catch(e){OL_CAT=null;}}
 let OL_SERVER=false,OL_GPS=null;
 async function olLoadServer(){if(!syncOn()||!OL_LOJA)return false;try{const j=await sbRpc('gas_pedido_info',{p_loja:OL_LOJA});if(j&&j.p){OL_CAT=olParseCat(j);OL_SERVER=true;return true;}}catch(e){}return false;}
 function olUsarGps(){if(!navigator.geolocation){toast('Seu celular não liberou a localização','err');return;}const b=document.getElementById('ol_gpsbtn');if(b)b.textContent='📍 Pegando localização...';navigator.geolocation.getCurrentPosition(p=>{OL_GPS={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)};renderPedir();},()=>{OL_GPS=null;toast('Não foi possível pegar a localização — o endereço digitado será usado','err');renderPedir();},{enableHighAccuracy:true,timeout:12000,maximumAge:60000});}
 function olProds(){return OL_CAT?OL_CAT.produtos:DB.produtos.filter(p=>p.preco>0);}
-function olProd(id){return olProds().find(p=>p.id===id);}
+function olPromo(){if(OL_CAT&&OL_CAT.promo)return OL_CAT.promo;const pr=promoLocal();return{frete:pr.frete,combos:pr.combos.map(([id,nome,preco,desc])=>({id,nome,preco,desc,combo:true}))};}
+function olProd(id){return olProds().find(p=>p.id===id)||olPromo().combos.find(c=>c.id===id);}
+function olTaxaEfetiva(area){const t=(area&&area.taxa)||0;const f=olPromo().frete;return(f>0&&olTotal()>=f)?0:t;}
 function olCob(bairro){const sv=DB.areas;if(OL_CAT)DB.areas=OL_CAT.areas;try{return coberturaCliente({bairro,lat:null,lng:null});}finally{DB.areas=sv;}}
 function pedirLink(){if(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk&&DB.config.pedidoToken)return baseUrl()+'#/pedir/l/'+pedidoToken();let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir/'+b64e(JSON.stringify(catalogoPublico()));}
 function waPedidos(){if(OL_CAT&&OL_CAT.wa)return OL_CAT.wa;return (DB.config.whatsappPedidos||DB.config.telefone||'').replace(/\D/g,'');}
@@ -2709,6 +2756,12 @@ function renderPedir(){
      ${OL_CLIENT?`<div style="background:#e6f6ed;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:13.5px">👋 Olá, <b>${esc(OL_CLIENT.nome)}</b>! Que bom te ver de novo.
        ${comprasCliente(OL_CLIENT.id).length?`<button onclick="olRepetir()" style="display:block;width:100%;margin-top:10px;padding:12px;border-radius:10px;background:#12307f;color:#fff;font-weight:800;font-size:14px">🔁 PEDIR O MESMO NOVAMENTE</button>`:''}</div>`:''}
 
+     ${(()=>{const pr=olPromo();if(!pr.frete&&!pr.combos.length)return'';const falta=pr.frete?pr.frete-olTotal():0;
+       return`<div style="font-weight:800;font-size:14px;margin:6px 0 10px">🎁 Promoções</div>
+       ${pr.frete?`<div style="background:${falta<=0?'#e6f6ed':'#fff7e6'};border:1px solid ${falta<=0?'#b6e4c8':'#f5d28f'};border-radius:12px;padding:11px 12px;margin-bottom:8px;font-size:13.5px;font-weight:700;color:${falta<=0?'#12a150':'#8a5a00'}">🚚 ${falta<=0?'Você ganhou FRETE GRÁTIS!':'Frete grátis em pedidos acima de '+money(pr.frete)+(olTotal()>0?' — faltam '+money(falta):'')}</div>`:''}
+       ${pr.combos.map(p=>{const q=OL_CART[p.id]||0;return`<div style="display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#fff8ec,#fff);border:1.5px solid #f5c27a;border-radius:12px;padding:12px;margin-bottom:8px">
+          <div style="flex:1"><b style="font-size:14px">🎁 ${esc(p.nome)}</b>${p.desc?`<div style="font-size:12px;color:#5b6b8c">${esc(p.desc)}</div>`:''}<div style="color:#12a150;font-weight:800;font-size:15px">${money(p.preco)}</div></div>
+          <div style="display:flex;align-items:center;gap:10px"><button onclick="olQty('${p.id}',-1)" style="width:34px;height:34px;border-radius:9px;background:#eef1f8;font-size:20px;font-weight:700;color:#12307f">−</button><b style="min-width:20px;text-align:center;font-size:15px">${q}</b><button onclick="olQty('${p.id}',1)" style="width:34px;height:34px;border-radius:9px;background:#e08a00;color:#fff;font-size:20px;font-weight:700">+</button></div></div>`;}).join('')}`;})()}
      <div style="font-weight:800;font-size:14px;margin:6px 0 10px">Escolha os produtos</div>
      ${prods.map(p=>{const q=OL_CART[p.id]||0;return`<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e3e8f2;border-radius:12px;padding:12px;margin-bottom:8px">
         <div style="flex:1"><b style="font-size:14px">${esc(p.nome)}</b><div style="color:#12a150;font-weight:800;font-size:14px">${money(p.preco)}</div></div>
@@ -2728,7 +2781,7 @@ function renderPedir(){
        <input id="ol_ref" placeholder="Ponto de referência (opcional)" value="${OL_CLIENT?esc(OL_CLIENT.referencia):''}" style="${olInp()}">
        ${OL_SERVER?(OL_GPS?`<div style="padding:11px;border-radius:10px;background:#e6f6ed;color:#12a150;font-weight:700;font-size:13.5px">✅ Localização marcada — o entregador vai direto até você</div>`:`<button id="ol_gpsbtn" onclick="olUsarGps()" style="width:100%;padding:12px;border-radius:10px;background:#eef1f8;color:#12307f;font-weight:800;font-size:14px">📍 Usar minha localização (entrega mais rápida)</button>`):''}
      </div>
-     ${cov?`<div style="margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;font-size:13px;background:${cov.bg};color:${cov.cor}">${cov.icon} ${cov.k==='ok'?'Entregamos no seu endereço':cov.k==='exp'?'Região em expansão — confirmamos no WhatsApp':'Ainda não entregamos aqui — envie mesmo assim que confirmamos'}${cov.area&&cov.area.taxa?` · taxa ${money(cov.area.taxa)}`:''}</div>`:''}
+     ${cov?`<div style="margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;font-size:13px;background:${cov.bg};color:${cov.cor}">${cov.icon} ${cov.k==='ok'?'Entregamos no seu endereço':cov.k==='exp'?'Região em expansão — confirmamos no WhatsApp':'Ainda não entregamos aqui — envie mesmo assim que confirmamos'}${cov.area&&cov.area.taxa?(olTaxaEfetiva(cov.area)===0?' · frete grátis 🎉':` · taxa ${money(cov.area.taxa)}`):''}</div>`:''}
 
      <div style="font-weight:800;font-size:14px;margin:16px 0 10px">Pagamento</div>
      <div style="display:flex;flex-wrap:wrap;gap:8px">
@@ -2778,7 +2831,7 @@ function enviarPedidoOnline(){
   // monta mensagem para o WhatsApp do depósito (funciona entre aparelhos)
   const linhas=['*NOVO PEDIDO ONLINE* 🔔','',`*Cliente:* ${nome}`,`*WhatsApp:* ${fone}`,`*Endereço:* ${endereco}`];
   if(ref)linhas.push(`*Referência:* ${ref}`);
-  const txE=(cov.area&&cov.area.taxa)||0;
+  const txE=olTaxaEfetiva(cov.area);
   linhas.push('',...itens.map(i=>`• ${i.qtd}x ${i.nome} — ${money(i.qtd*i.unit)}`),'',...(txE?[`*Taxa de entrega:* ${money(txE)}`]:[]),`*Total:* ${money(total+txE)}`,`*Pagamento:* ${OL_PAY}${OL_PAY==='Dinheiro'&&troco?` (troco p/ ${troco})`:''}`);
   if(obs)linhas.push(`*Obs:* ${obs}`);
   if(cov.k==='nao')linhas.push('','⚠️ *Endereço fora da área cadastrada — requer confirmação*');
