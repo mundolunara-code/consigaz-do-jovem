@@ -7,6 +7,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.gas_lojas (
   id        uuid primary key default gen_random_uuid(),
   token     text unique not null,
+  rider_token text unique,
   nome      text,
   criado_em timestamptz default now()
 );
@@ -44,6 +45,7 @@ create table if not exists public.gas_entregas (
 );
 
 -- Ninguém lê/escreve direto nas tabelas: só pelas funções abaixo.
+alter table public.gas_lojas add column if not exists rider_token text unique;
 alter table public.gas_lojas        enable row level security;
 alter table public.gas_entregadores enable row level security;
 alter table public.gas_entregas     enable row level security;
@@ -56,16 +58,19 @@ language sql immutable set search_path = public as $$
 $$;
 
 -- Painel do depósito: envia entregas/entregadores e recebe status + posição.
-create or replace function public.gas_sync(p_token text, p_nome text, p_entregas jsonb, p_entregadores jsonb)
+drop function if exists public.gas_sync(text,text,jsonb,jsonb);
+create or replace function public.gas_sync(p_token text, p_nome text, p_entregas jsonb, p_entregadores jsonb, p_rider_token text default null)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare v_loja uuid; e jsonb; r jsonb;
 begin
   if p_token is null or length(p_token) < 20 then raise exception 'token invalido'; end if;
   select id into v_loja from gas_lojas where token = p_token;
   if v_loja is null then
-    insert into gas_lojas(token, nome) values (p_token, p_nome) returning id into v_loja;
+    insert into gas_lojas(token, nome, rider_token) values (p_token, p_nome, p_rider_token) returning id into v_loja;
   else
-    update gas_lojas set nome = coalesce(p_nome, nome) where id = v_loja;
+    update gas_lojas set nome = coalesce(p_nome, nome),
+      rider_token = case when p_rider_token is not null and length(p_rider_token) >= 20 then p_rider_token else rider_token end
+      where id = v_loja;
   end if;
 
   if p_entregadores is not null then
@@ -117,7 +122,7 @@ end $$;
 create or replace function public.gas_rider_auth(p_token text, p_login text, p_pin text)
 returns table(loja_id uuid, nome text) language sql security definer set search_path = public, extensions as $$
   select d.loja_id, d.nome from gas_entregadores d join gas_lojas l on l.id = d.loja_id
-  where l.token = p_token and d.login = lower(p_login) and d.pin_hash = crypt(p_pin, d.pin_hash)
+  where l.rider_token = p_token and length(p_token) >= 20 and d.login = lower(p_login) and d.pin_hash = crypt(p_pin, d.pin_hash)
 $$;
 
 create or replace function public.gas_rider_list(p_token text, p_login text, p_pin text)
@@ -172,12 +177,74 @@ returns jsonb language sql security definer set search_path = public as $$
   where p_track is not null and length(p_track) >= 8 and t.track_token = p_track
 $$;
 
-revoke all on function public.gas_sync(text,text,jsonb,jsonb) from public;
+revoke all on function public.gas_sync(text,text,jsonb,jsonb,text) from public;
 revoke all on function public.gas_rider_auth(text,text,text) from public, anon, authenticated;
 revoke all on function public.gas_rider_list(text,text,text) from public;
 revoke all on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision) from public;
 revoke all on function public.gas_track(text) from public;
-grant execute on function public.gas_sync(text,text,jsonb,jsonb) to anon, authenticated;
+grant execute on function public.gas_sync(text,text,jsonb,jsonb,text) to anon, authenticated;
 grant execute on function public.gas_rider_list(text,text,text) to anon, authenticated;
 grant execute on function public.gas_rider_acao(text,text,text,text,text,double precision,double precision) to anon, authenticated;
 grant execute on function public.gas_track(text) to anon, authenticated;
+
+-- ============================================================
+-- ERP NA NUVEM — os dados do depósito ficam salvos online
+-- (todos os aparelhos do depósito veem os mesmos dados)
+-- ============================================================
+create table if not exists public.gas_erp_dados (
+  loja_id    uuid primary key references public.gas_lojas(id) on delete cascade,
+  versao     int not null default 0,
+  dados      jsonb not null,
+  atualizado timestamptz not null default now()
+);
+alter table public.gas_erp_dados enable row level security;
+
+-- Histórico automático (últimas 30 versões) para recuperar se algo der errado.
+create table if not exists public.gas_erp_backup (
+  id         bigserial primary key,
+  loja_id    uuid not null references public.gas_lojas(id) on delete cascade,
+  versao     int,
+  dados      jsonb,
+  criado_em  timestamptz default now()
+);
+alter table public.gas_erp_backup enable row level security;
+
+create or replace function public.gas_erp_get(p_token text)
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object('versao', d.versao, 'dados', d.dados, 'atualizado', d.atualizado)
+  from gas_erp_dados d join gas_lojas l on l.id = d.loja_id
+  where p_token is not null and length(p_token) >= 20 and l.token = p_token
+$$;
+
+create or replace function public.gas_erp_put(p_token text, p_nome text, p_dados jsonb, p_base int)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_loja uuid; v_atual int; v_novo int;
+begin
+  if p_token is null or length(p_token) < 20 then raise exception 'token invalido'; end if;
+  select id into v_loja from gas_lojas where token = p_token;
+  if v_loja is null then
+    insert into gas_lojas(token, nome) values (p_token, p_nome) returning id into v_loja;
+  end if;
+  select versao into v_atual from gas_erp_dados where loja_id = v_loja for update;
+  if v_atual is null then
+    insert into gas_erp_dados(loja_id, versao, dados) values (v_loja, 1, p_dados);
+    return jsonb_build_object('ok', true, 'versao', 1);
+  end if;
+  if coalesce(p_base, -1) <> v_atual then
+    return jsonb_build_object('ok', false, 'versao', v_atual,
+      'dados', (select dados from gas_erp_dados where loja_id = v_loja));
+  end if;
+  v_novo := v_atual + 1;
+  if v_novo % 20 = 0 then
+    insert into gas_erp_backup(loja_id, versao, dados) select loja_id, versao, dados from gas_erp_dados where loja_id = v_loja;
+    delete from gas_erp_backup where loja_id = v_loja and id not in
+      (select id from gas_erp_backup where loja_id = v_loja order by id desc limit 30);
+  end if;
+  update gas_erp_dados set versao = v_novo, dados = p_dados, atualizado = now() where loja_id = v_loja;
+  return jsonb_build_object('ok', true, 'versao', v_novo);
+end $$;
+
+revoke all on function public.gas_erp_get(text) from public;
+revoke all on function public.gas_erp_put(text,text,jsonb,int) from public;
+grant execute on function public.gas_erp_get(text) to anon, authenticated;
+grant execute on function public.gas_erp_put(text,text,jsonb,int) to anon, authenticated;

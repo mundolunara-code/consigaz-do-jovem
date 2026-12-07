@@ -294,7 +294,7 @@ tr.cx-tot td{border-top:1.5px solid var(--line);font-weight:800;background:#fafb
       <input id="lgPass" type="password" placeholder="••••••" autocomplete="current-password">
     </div>
     <button class="btn btn-primary btn-block" id="lgBtn">Entrar no sistema</button>
-    <p class="login-hint">Acesso de teste: <b>admin</b> / <b>admin</b></p>
+    <p class="login-hint" id="lgCloud" style="display:none"><a href="javascript:void(0)" onclick="conectarAparelho()">☁️ Conectar este aparelho ao depósito</a></p>
   </div>
 </div>
 
@@ -396,7 +396,7 @@ const ic=(k,cls='')=>`<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke
 /* ========== STORE ========== */
 const KEY='consigaz_erp_v1';
 let DB=null, USER=null;
-function save(){localStorage.setItem(KEY,JSON.stringify(DB));try{agendarSync();}catch(e){}}
+function save(){localStorage.setItem(KEY,JSON.stringify(DB));try{agendarSync();}catch(e){}try{cloudMarcar();}catch(e){}}
 function load(){const r=localStorage.getItem(KEY);if(r){try{DB=JSON.parse(r);return true;}catch(e){}}return false;}
 function seed(){
   const d=today(), y=new Date(); const dm=n=>{const x=new Date(y);x.setDate(x.getDate()-n);return isoLocal(x);};
@@ -1768,8 +1768,11 @@ RENDER.config=function(){
        <button class="btn btn-primary btn-sm btn-block" onclick="salvarTemplates()">Salvar mensagens</button>
      </div>
      <div class="card pad">
-       <div class="section-title"><h2>App do Entregador 🛵</h2></div>
+       <div class="section-title"><h2>Nuvem ☁️ e App do Entregador 🛵</h2></div>
        <div id="syncStatus" style="font-size:12.5px;font-weight:600;margin-bottom:10px">${syncStatusTxt()}</div>
+       ${syncOn()?`<p style="font-size:12px;color:var(--muted);margin-bottom:8px">Os dados ficam salvos online. Pra usar em <b>outro aparelho</b> (outro PC ou celular do balcão): abra o sistema nele, toque em <b>☁️ Conectar este aparelho</b> na tela de login e cole este código. <b>Não mande este código pro entregador</b> — ele abre o sistema todo.</p>
+       <div class="field"><label>Código do depósito (secreto)</label><div style="display:flex;gap:6px"><input readonly value="${esc(lojaToken())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(lojaToken())">Copiar</button></div></div>
+       <div style="height:1px;background:var(--line);margin:12px 0"></div>`:''}
        ${syncOn()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
        <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
@@ -2134,7 +2137,8 @@ async function sbRpc(fn,args){
 }
 function lojaToken(){if(!DB.config.syncToken){const a=new Uint8Array(18);window.crypto.getRandomValues(a);DB.config.syncToken='loja_'+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.syncToken;}
 function baseUrl(){let base='https://consigaz-do-jovem.vercel.app/';try{if(location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base;}
-function entregadorLink(){return baseUrl()+'#/entregador/'+lojaToken();}
+function riderToken(){if(!DB.config.riderToken){const a=new Uint8Array(18);window.crypto.getRandomValues(a);DB.config.riderToken='ent_'+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.riderToken;}
+function entregadorLink(){return baseUrl()+'#/entregador/'+riderToken();}
 function copiarTexto(txt){try{navigator.clipboard.writeText(txt);toast('Link copiado','ok');}catch(e){prompt('Copie o link:',txt);}}
 const ST_RANK={'Pedido recebido':0,'Preparando':1,'Saiu para entrega':2,'Entregue':3,'Cancelado':4};
 const ST_ATIVOS=['Pedido recebido','Preparando','Saiu para entrega'];
@@ -2145,10 +2149,11 @@ async function syncEntregas(){
   if(!syncOn()||!USER||SYNC_BUSY)return;SYNC_BUSY=true;
   try{
     const lista=DB.vendas.filter(v=>ST_ATIVOS.includes(v.status)||(v.sync&&!v.syncFim));
-    lista.forEach(v=>{if(!v.token)v.token='trk'+Math.random().toString(36).slice(2,12);});
+    let flags=false;
+    lista.forEach(v=>{if(!v.token){v.token='trk'+Math.random().toString(36).slice(2,12);flags=true;}});
     const riders=entregadores().filter(u=>u.login&&u.senha).map(u=>({login:u.login,nome:u.nome,pin:u.senha}));
-    const r=await sbRpc('gas_sync',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_entregas:lista.map(vendaParaSync),p_entregadores:riders});
-    lista.forEach(v=>{v.sync=true;if(!ST_ATIVOS.includes(v.status))v.syncFim=true;});
+    const r=await sbRpc('gas_sync',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_entregas:lista.map(vendaParaSync),p_entregadores:riders,p_rider_token:riderToken()});
+    lista.forEach(v=>{if(!v.sync){v.sync=true;flags=true;}if(!ST_ATIVOS.includes(v.status)&&!v.syncFim){v.syncFim=true;flags=true;}});
     let mudou=false;const avisos=[];
     (r||[]).forEach(x=>{const v=DB.vendas.find(y=>y.id===x.id);if(!v)return;
       if(x.entregador&&!v.entregador){v.entregador=x.entregador;const u=entregadores().find(u=>u.nome===x.entregador);v.entregadorId=u?u.id:null;mudou=true;}
@@ -2157,7 +2162,7 @@ async function syncEntregas(){
         if(!v.coordEntregador||v.coordEntregador.lat!==x.lat||v.coordEntregador.lng!==x.lng){v.coordEntregador={lat:x.lat,lng:x.lng,ts};mudou=true;}}
       if(!ST_ATIVOS.includes(v.status)&&v.coordEntregador){v.coordEntregador=null;mudou=true;}
     });
-    SYNC_INNER=true;save();SYNC_INNER=false;
+    if(mudou||flags){SYNC_INNER=true;save();SYNC_INNER=false;}
     SYNC_LAST=new Date();SYNC_ERR='';
     if(avisos.length){try{beep();}catch(e){}toast('🛵 '+avisos.join(' · '),'ok');}
     if(mudou)syncRefreshTela();
@@ -2171,7 +2176,7 @@ function syncRefreshTela(){
   if(CURRENT==='mapa'){if(MAP_TAB==='operacao'&&!DRAW_MODE)RENDER.mapa();return;}
   if(['entregas','dashboard','minhas'].includes(CURRENT)&&RENDER[CURRENT])RENDER[CURRENT]();
 }
-function syncStatusTxt(){if(!syncOn())return'⚪ Servidor desligado — o app do entregador e o rastreio ao vivo precisam do Supabase configurado.';if(SYNC_ERR)return'🔴 Sem conexão com o servidor: '+SYNC_ERR;if(SYNC_LAST)return'🟢 Conectado · última sincronização às '+SYNC_LAST.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});return'🟡 Conectando...';}
+function syncStatusTxt(){if(!syncOn())return'⚪ Servidor desligado — nuvem, app do entregador e rastreio ao vivo precisam do Supabase configurado.';if(CLOUD_ERR)return'🔴 Sem conexão com a nuvem: '+CLOUD_ERR+' (os dados ficam guardados aqui e sobem quando a internet voltar)';if(cloudDirty())return'🟡 Salvando na nuvem...';if(SYNC_ERR)return'🔴 Sem conexão com o servidor: '+SYNC_ERR;if(SYNC_LAST)return'🟢 Conectado · última sincronização às '+SYNC_LAST.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});return'🟡 Conectando...';}
 function syncStatusUI(){const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusTxt();}
 setInterval(syncEntregas,12000);
 
@@ -2308,6 +2313,98 @@ async function renderTrackingRemote(token,host){
     if(d.status==='Entregue'||d.status==='Cancelado'){clearInterval(TRK.timer);TRK.timer=null;return;}
   }
   if(!TRK.timer)TRK.timer=setInterval(()=>renderTrackingRemote(TRK.token,host),15000);
+}
+
+/* ========== ERP NA NUVEM (todos os aparelhos com os mesmos dados) ========== */
+const CLOUD_VER_KEY='consigaz_cloud_ver', CLOUD_DIRTY_KEY='consigaz_cloud_dirty';
+let CLOUD_BUSY=false, CLOUD_TIMER=null, CLOUD_ERR='', CLOUD_LAST=null, CLOUD_APPLYING=false;
+function cloudVer(){return +(localStorage.getItem(CLOUD_VER_KEY)||0);}
+function cloudSetVer(v){localStorage.setItem(CLOUD_VER_KEY,String(v));}
+function cloudDirty(){return localStorage.getItem(CLOUD_DIRTY_KEY)==='1';}
+function cloudSetDirty(b){if(b)localStorage.setItem(CLOUD_DIRTY_KEY,'1');else localStorage.removeItem(CLOUD_DIRTY_KEY);}
+function cloudMarcar(){if(CLOUD_APPLYING||!syncOn())return;cloudSetDirty(true);clearTimeout(CLOUD_TIMER);CLOUD_TIMER=setTimeout(cloudPush,1500);}
+const CLOUD_COLS=['clientes','produtos','vendas','contas','fornecedores','usuarios','caixas','areas'];
+const CLOUD_BASE_KEY='consigaz_cloud_base';
+function cloudBase(){try{return JSON.parse(localStorage.getItem(CLOUD_BASE_KEY)||'null');}catch(e){return null;}}
+function cloudSetBase(d){try{localStorage.setItem(CLOUD_BASE_KEY,JSON.stringify(d));}catch(e){}}
+const jeq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+/* mescla de 3 vias: só vale o que ESTE aparelho mudou desde a última sincronização */
+function cloudMerge(remoto,local){
+  const base=cloudBase()||{};const r=JSON.parse(JSON.stringify(remoto||{}));
+  CLOUD_COLS.forEach(k=>{
+    const bm={},lm={};(base[k]||[]).forEach(x=>{if(x&&x.id!=null)bm[x.id]=x;});(local[k]||[]).forEach(x=>{if(x&&x.id!=null)lm[x.id]=x;});
+    const out=[],vistos={};
+    (r[k]||[]).forEach(rx=>{if(!rx||rx.id==null){out.push(rx);return;}const id=rx.id;vistos[id]=1;const l=lm[id],b=bm[id];
+      if(l===undefined){if(b!==undefined&&jeq(b,rx))return;out.push(rx);}
+      else out.push((b===undefined||!jeq(l,b))?l:rx);});
+    (local[k]||[]).forEach(l=>{if(!l||l.id==null||vistos[l.id])return;const b=bm[l.id];if(b===undefined||!jeq(l,b))out.push(l);});
+    r[k]=out;});
+  const bc=base.config||{},lc=local.config||{};r.config=Object.assign({},r.config||{});
+  Object.keys(lc).forEach(k=>{if(!jeq(lc[k],bc[k]))r.config[k]=lc[k];});
+  if(!jeq(local.caixaAtual,base.caixaAtual))r.caixaAtual=local.caixaAtual;
+  return r;
+}
+function cloudAplicar(dados){
+  CLOUD_APPLYING=true;
+  try{
+    const tok=DB&&DB.config&&DB.config.syncToken;
+    DB=dados;DB.config=DB.config||{};if(tok)DB.config.syncToken=tok;
+    CLOUD_COLS.forEach(k=>{if(!Array.isArray(DB[k]))DB[k]=[];});
+    localStorage.setItem(KEY,JSON.stringify(DB));
+    if(USER){const u=DB.usuarios.find(x=>x.id===USER.id);if(u)USER=u;}
+  }finally{CLOUD_APPLYING=false;}
+}
+async function cloudPush(){
+  if(!syncOn()||CLOUD_BUSY||!cloudDirty())return;CLOUD_BUSY=true;
+  try{
+    for(let tent=0;tent<3;tent++){
+      const enviado=JSON.parse(JSON.stringify(DB));
+      const r=await sbRpc('gas_erp_put',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_dados:enviado,p_base:cloudVer()||null});
+      if(r&&r.ok){cloudSetVer(r.versao);cloudSetBase(enviado);if(jeq(enviado,DB))cloudSetDirty(false);CLOUD_ERR='';CLOUD_LAST=new Date();break;}
+      if(r&&r.dados){const m=cloudMerge(r.dados,DB);cloudSetBase(r.dados);cloudAplicar(m);cloudSetVer(r.versao);if(USER){buildNav();syncRefreshTelaGeral();}}
+    }
+  }catch(e){CLOUD_ERR=e.message||'sem conexão';}
+  finally{CLOUD_BUSY=false;syncStatusUI();if(cloudDirty()&&!CLOUD_ERR){clearTimeout(CLOUD_TIMER);CLOUD_TIMER=setTimeout(cloudPush,1500);}}
+}
+async function cloudPull(){
+  if(!syncOn()||CLOUD_BUSY||!DB||!DB.config.syncToken)return false;
+  if(cloudDirty()){await cloudPush();return false;}
+  CLOUD_BUSY=true;let mudou=false;
+  try{
+    const r=await sbRpc('gas_erp_get',{p_token:DB.config.syncToken});
+    if(r&&r.versao>cloudVer()){cloudAplicar(r.dados);cloudSetBase(r.dados);cloudSetVer(r.versao);mudou=true;}
+    else if(!r){cloudSetDirty(true);}
+    CLOUD_ERR='';CLOUD_LAST=new Date();
+  }catch(e){CLOUD_ERR=e.message||'sem conexão';}
+  finally{CLOUD_BUSY=false;}
+  if(mudou&&USER){buildNav();syncRefreshTelaGeral();}
+  if(cloudDirty())cloudPush();
+  syncStatusUI();return mudou;
+}
+function syncRefreshTelaGeral(){
+  if($('#modalBg')&&$('#modalBg').classList.contains('show'))return;
+  const a=document.activeElement;if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName))return;
+  if(CURRENT==='mapa'){if(MAP_TAB==='operacao'&&!DRAW_MODE)RENDER.mapa();return;}
+  if(CURRENT==='vendas')return; // não mexer no carrinho do PDV
+  if(RENDER[CURRENT])RENDER[CURRENT]();
+}
+setInterval(()=>{if(USER)cloudPull();},10000);
+/* conectar um aparelho novo ao depósito */
+function conectarAparelho(){
+  modal('Conectar este aparelho ☁️',`<p style="font-size:13.5px;margin-bottom:12px">Cole o <b>código do depósito</b>. Ele fica no aparelho principal, em <b>Configurações → Nuvem</b>.</p>
+   <div class="field"><label>Código do depósito</label><input id="cx_cod" placeholder="loja_..." autocapitalize="none"></div>
+   <p style="font-size:12px;color:var(--muted)">Os dados deste aparelho serão trocados pelos dados do depósito.</p>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="cx_btn" onclick="conectarAparelhoOk()">Conectar</button>`);
+}
+async function conectarAparelhoOk(){
+  const cod=($('#cx_cod').value||'').trim();if(cod.length<20){toast('Código inválido','err');return;}
+  const b=$('#cx_btn');if(b){b.disabled=true;b.textContent='Conectando...';}
+  try{
+    const r=await sbRpc('gas_erp_get',{p_token:cod});
+    if(!r){toast('Código não encontrado','err');if(b){b.disabled=false;b.textContent='Conectar';}return;}
+    DB.config.syncToken=cod;cloudAplicar(r.dados);DB.config.syncToken=cod;localStorage.setItem(KEY,JSON.stringify(DB));
+    cloudSetBase(r.dados);cloudSetVer(r.versao);cloudSetDirty(false);closeModal();toast('Aparelho conectado! Entre com seu usuário e senha.','ok');
+  }catch(e){toast('Sem conexão com o servidor','err');if(b){b.disabled=false;b.textContent='Conectar';}}
 }
 
 /* ========== PEDIDO ONLINE (público /pedir) ========== */
@@ -2627,6 +2724,7 @@ if(!DB.config.demoLimpo)limparDemoDB();
 DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status:v.status,ts:(v.data||today())+'T'+(v.hora||'00:00')}]:[];if(v.entregadorId==null)v.entregadorId=null;if(v.token==null)v.token=null;if(v.coordEntregador==null)v.coordEntregador=null;});
 save();
 
+if(syncOn()){const lc=document.getElementById('lgCloud');if(lc)lc.style.display='block';if(DB.config.syncToken)cloudPull();}
 // rotas públicas (#/acompanhar/TOKEN e #/pedir) — NÃO dependem de licença
 window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0||h.indexOf('#/entregador/')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');const rv=document.getElementById('riderView');if(tv||pv||rv){if(tv)tv.remove();if(pv)pv.remove();if(rv)rv.remove();location.reload();}}});
 (function(){
