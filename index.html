@@ -2058,8 +2058,33 @@ window.addEventListener('resize',()=>{if(MAP&&document.getElementById('mapCanvas
 function drawAreasLayer(){(DB.areas||[]).forEach(a=>{if(!a.poligono||a.poligono.length<3)return;const op=a.status==='atende'?.18:.10;L.polygon(a.poligono,{color:a.cor,weight:2,fillColor:a.cor,fillOpacity:op,dashArray:a.status==='expansao'?'6 6':null}).addTo(MAP).bindPopup(`<b>${esc(a.nome)}</b><br>${a.status==='atende'?'Atendemos':a.status==='expansao'?'Em expansão':'Não atendemos'}<br>Taxa ${money(a.taxa)}${a.pedidoMin?' · mín '+money(a.pedidoMin):''}<br>~${a.tempoMedio} min`);});}
 function clientLatLng(c){return (c.lat!=null&&c.lng!=null)?[c.lat,c.lng]:null;}
 function layerClientes(){DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const cov=coberturaCliente(c);L.circleMarker(ll,{radius:6,color:'#fff',weight:2,fillColor:cov.k==='ok'?'#1e56d6':cov.k==='exp'?'#e08a00':'#e01e26',fillOpacity:.9}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(enderecoCompleto(c))}${c.geoAprox?'<br><i style="color:#8a5a00">posição aproximada (bairro/CEP)</i>':''}<br>${cov.icon} ${esc(cov.label)}`);});}
+let RADAR=[],RADAR_LAYER=null,RADAR_TIMER=null,RADAR_ERR='';
+function radarIdade(seg){if(seg==null)return'';if(seg<60)return'agora';if(seg<3600)return'há '+Math.round(seg/60)+' min';return'há '+Math.floor(seg/3600)+'h';}
+function radarCor(r){if(!r.online)return'#94a3b8';if(r.seg<120)return'#12a150';if(r.seg<600)return'#e08a00';return'#94a3b8';}
+async function radarAtualizar(){
+  if(!syncOn()||!lojaToken()||!USER)return;
+  try{RADAR=(await sbRpc('gas_radar',{p_token:lojaToken()}))||[];RADAR_ERR='';}catch(e){RADAR_ERR=e.message;}
+  if(CURRENT==='mapa'&&MAP_TAB==='operacao'&&MAP){radarDesenhar();const box=document.getElementById('radarBox');if(box)box.innerHTML=radarPainelHTML();}
+}
+function radarDesenhar(){
+  if(!MAP||!window.L)return;if(RADAR_LAYER){try{MAP.removeLayer(RADAR_LAYER);}catch(e){}}
+  RADAR_LAYER=L.layerGroup();
+  RADAR.filter(r=>r.lat!=null&&r.online).forEach(r=>{const cor=radarCor(r);
+    const icon=L.divIcon({className:'',iconSize:null,html:`<div style="display:flex;align-items:center;gap:4px;transform:translate(-14px,-14px)"><div style="width:28px;height:28px;border-radius:50%;background:${cor};border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:14px">🛵</div><span style="background:#fff;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;color:#0f1a3a;box-shadow:0 1px 4px rgba(0,0,0,.25);white-space:nowrap">${esc(r.nome)}</span></div>`});
+    L.marker([r.lat,r.lng],{icon,zIndexOffset:1000}).addTo(RADAR_LAYER).bindPopup(`<b>🛵 ${esc(r.nome)}</b><br>${r.entregas?r.entregas+' entrega(s) em rota':'Sem entrega agora'}<br>Atualizado ${radarIdade(r.seg)}${r.bateria!=null?'<br>🔋 '+r.bateria+'%':''}`);});
+  RADAR_LAYER.addTo(MAP);
+}
+function radarFoco(nome){const r=RADAR.find(x=>x.nome===nome);if(r&&r.lat!=null&&MAP)MAP.setView([r.lat,r.lng],16);}
+function radarPainelHTML(){
+  if(!syncOn()||!lojaToken())return'<div style="font-size:12px;color:var(--muted)">Radar precisa da nuvem ligada.</div>';
+  if(RADAR_ERR)return`<div style="font-size:12px;color:var(--red)">Radar indisponível: ${esc(RADAR_ERR)}</div>`;
+  if(!RADAR.length)return'<div style="font-size:12px;color:var(--muted)">Nenhum entregador com o app aberto agora.</div>';
+  return RADAR.map(r=>`<div class="stat-line" style="cursor:pointer" onclick="radarFoco('${esc(r.nome).replace(/'/g,'&#39;')}')"><span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${radarCor(r)};margin-right:6px"></span><b>${esc(r.nome)}</b><span style="color:var(--muted);font-size:11.5px"> · ${r.online?radarIdade(r.seg):'fora de serviço'}${r.entregas?' · '+r.entregas+' em rota':''}${r.bateria!=null?' · 🔋'+r.bateria+'%':''}</span></span><span style="font-size:11px;color:var(--blue)">${r.lat!=null&&r.online?'ver ›':''}</span></div>`).join('');
+}
+setInterval(()=>{if(CURRENT==='mapa'&&MAP_TAB==='operacao')radarAtualizar();},15000);
 function layerOperacao(){
   layerClientes();
+  if(RADAR.length)setTimeout(radarDesenhar,0);setTimeout(radarAtualizar,200);
   entregasEmAndamento().forEach(v=>{const c=clienteById(v.clienteId);const ll=c&&clientLatLng(c);if(ll){const clr=v.status==='Saiu para entrega'?'#12307f':'#e08a00';L.marker(ll).addTo(MAP).bindPopup(`🛵 <b>Pedido #${v.numero}</b><br>${esc(c.nome)}<br>${esc(v.status)}<br>${v.entregador?'Entregador: '+esc(v.entregador):'Sem entregador'}`);}
     if(v.coordEntregador){L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(MAP).bindPopup(`🟢 ${esc(v.entregador||'Entregador')}<br>Pedido #${v.numero} · a caminho`);}
   });
@@ -2086,9 +2111,10 @@ function renderMapPanel(){
        <div class="stat-line"><span>🟢 A caminho agora</span><b>${emRota.length}</b></div>
        <div class="stat-line"><span>🗺️ Áreas cadastradas</span><b>${(DB.areas||[]).length}</b></div>
      </div>
+     <div class="card pad"><div class="section-title"><h2>🛵 Entregadores agora</h2></div><div id="radarBox">${radarPainelHTML()}</div></div>
      <div class="card pad"><b style="font-size:12.5px">Legenda</b>
        <div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.9">
-         🔵 Cliente na área atendida<br>🟠 Cliente em expansão<br>🔴 Cliente fora de cobertura<br>🟢 Entregador a caminho<br>🛵 Pedido em rota</div></div>
+         🛵 Entregador (verde = agora, laranja = sinal antigo)<br>🔵 Cliente na área atendida<br>🟠 Cliente em expansão<br>🔴 Cliente fora de cobertura<br>🟢 Entregador a caminho<br>🛵 Pedido em rota</div></div>
      <div class="card pad"><b style="font-size:12.5px">Central</b><button class="btn btn-primary btn-sm btn-block" style="margin-top:10px" onclick="go('entregas')">Abrir Central de Entregas</button></div>`;
   }else if(MAP_TAB==='areas'){
     p.innerHTML=`
@@ -2324,7 +2350,7 @@ function rdLoginView(msg){
   </div>`;
 }
 async function rdEntrar(){RD.login=($('#rd_login').value||'').trim();RD.pin=$('#rd_pin').value||'';if(!RD.login||!RD.pin){rdLoginView('Preencha login e senha');return;}const b=$('#rd_entrar');if(b){b.disabled=true;b.textContent='Entrando...';}await rdRefresh();}
-function rdSair(){localStorage.removeItem('gas_rider');RD.login='';RD.pin='';RD.nome='';RD.lista=[];rdLoginView();}
+function rdSair(){try{rdRadarEnviar(true,false);}catch(e){}localStorage.removeItem('gas_rider');RD.login='';RD.pin='';RD.nome='';RD.lista=[];rdLoginView();}
 async function rdRefresh(){
   if(!RD.login)return;
   try{
@@ -2332,23 +2358,35 @@ async function rdRefresh(){
     RD.nome=r.nome;RD.loja=r.loja||'';RD.lista=r.entregas||[];RD.err='';
     localStorage.setItem('gas_rider',JSON.stringify({token:RD.token,login:RD.login,pin:RD.pin}));
     if(!RD.timer)RD.timer=setInterval(rdRefresh,15000);
-    rdRender();rdGpsSync();
+    rdRender();rdGpsSync();if(rdTurno())rdRadarEnviar();
   }catch(e){
     if(/login invalido/i.test(e.message)){localStorage.removeItem('gas_rider');rdLoginView('Login ou senha incorretos');return;}
     RD.err='Sem conexão — tentando de novo...';if(RD.nome)rdRender();else rdLoginView('Sem conexão com o servidor. Verifique a internet.');
     if(!RD.timer&&RD.nome)RD.timer=setInterval(rdRefresh,15000);
   }
 }
+function rdTurno(){return localStorage.getItem('gas_rider_turno')!=='0';}
+let RD_RADAR_LAST=0,RD_RADAR_OK=null;
+async function rdRadarEnviar(force,online){
+  if(!RD.nome)return;if(!force&&Date.now()-RD_RADAR_LAST<15000)return;if(RD.pos||online===false)RD_RADAR_LAST=Date.now();
+  let bat=null;try{if(navigator.getBattery){const b=await navigator.getBattery();bat=Math.round(b.level*100);}}catch(e){}
+  try{await sbRpc('gas_rider_pos',{p_token:RD.token,p_login:RD.login,p_pin:RD.pin,p_lat:RD.pos?RD.pos.lat:null,p_lng:RD.pos?RD.pos.lng:null,p_precisao:RD.pos&&RD.pos.acc?Math.round(RD.pos.acc):null,p_bateria:bat,p_online:online!==false});RD_RADAR_OK=true;RD.sentAt=nowTime();if(document.getElementById('riderView')&&!document.getElementById('rdFin'))rdRender();}catch(e){RD_RADAR_OK=false;}
+}
+setInterval(()=>{if(RD.nome&&document.getElementById('riderView')&&rdTurno())rdRadarEnviar();},15000);
+function rdTurnoToggle(){const on=!rdTurno();localStorage.setItem('gas_rider_turno',on?'1':'0');if(!on){rdRadarEnviar(true,false);}rdGpsSync();rdRender();if(on)setTimeout(()=>rdRadarEnviar(true,true),1500);}
 function rdMinhasEmRota(){return RD.lista.filter(t=>t.status==='Saiu para entrega'&&t.entregador===RD.nome);}
 function rdTrackLink(t){return baseUrl()+'#/acompanhar/'+t.track_token;}
 function rdBtn(bg,txt,on){return`<button onclick="${on}" style="display:block;width:100%;padding:15px;border-radius:12px;border:0;background:${bg};color:#fff;font-weight:800;font-size:15px;margin-top:8px">${txt}</button>`;}
 function rdRender(){
   const h=document.getElementById('riderView');if(!h||!RD.nome)return;
   const emRota=rdMinhasEmRota().length;
+  const turno=rdTurno();
+  const turnoBox=`<button onclick="rdTurnoToggle()" style="display:flex;justify-content:space-between;align-items:center;width:100%;padding:13px 14px;border-radius:12px;border:0;margin-bottom:10px;background:${turno?'#12a150':'#2a3d5e'};color:#fff;font-weight:800;font-size:15px"><span>${turno?'🟢 Em serviço — depósito vê onde você está':'⚪ Fora de serviço — localização desligada'}</span><span style="font-size:12px;opacity:.85">${turno?'Desligar':'Ligar'}</span></button>${turno&&!emRota?(RD.gpsErr?`<div style="background:#e01e26;border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px">⚠️ ${esc(RD.gpsErr)}</div>`:`<div style="font-size:12px;opacity:.75;margin:-4px 0 10px">📡 ${RD.sentAt?'Localização enviada às '+RD.sentAt:'Pegando localização...'} · deixe o app aberto</div>`):''}`;
   const gps=emRota?(RD.gpsErr?`<div style="background:#e01e26;border-radius:10px;padding:10px;font-size:13px;font-weight:700">⚠️ ${esc(RD.gpsErr)}</div>`:`<div style="background:#12a150;border-radius:10px;padding:10px;font-size:13px;font-weight:700">📡 Localização ligada${RD.sentAt?' · enviada às '+RD.sentAt:''}</div><div style="font-size:12px;opacity:.7;margin-top:6px">Deixe esta tela aberta durante a entrega. Se bloquear o celular ou trocar de app, o rastreio pausa.</div>`):'';
   h.innerHTML=`<div style="max-width:560px;margin:0 auto;padding:16px 14px 40px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div><div style="font-size:12px;opacity:.7">${esc(RD.loja)}</div><b style="font-size:17px">Olá, ${esc(RD.nome)} 🛵</b></div><button onclick="rdSair()" style="background:#1d3256;color:#fff;border:0;border-radius:10px;padding:9px 12px;font-weight:700">Sair</button></div>
     ${RD.err?`<div style="background:#e08a00;border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px">${esc(RD.err)}</div>`:''}
+    ${turnoBox}
     ${gps}
     <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px"><b>${RD.lista.length} entrega(s)</b><button onclick="rdRefresh()" style="background:#1d3256;color:#fff;border:0;border-radius:10px;padding:8px 12px;font-weight:700">↻ Atualizar</button></div>
     ${RD.lista.length?RD.lista.map(t=>{const minha=t.entregador===RD.nome;const cor=t.status==='Saiu para entrega'?'#12a150':t.status==='Preparando'?'#e08a00':'#1e56d6';
@@ -2417,10 +2455,10 @@ function rdRota(id){const t=RD.lista.find(x=>x.id===id);if(!t)return;const dest=
 function rdAvisar(id){const t=RD.lista.find(x=>x.id===id);if(!t||!t.telefone)return;const msg=`🛵 Olá, ${t.cliente||''}! Seu pedido nº ${t.numero} saiu para entrega.\n\nAcompanhe em tempo real: ${rdTrackLink(t)}`;window.open(waLink(t.telefone,msg),'_blank');}
 function rdGpsSync(){
   const ativas=rdMinhasEmRota();
-  if(!ativas.length){rdPararGps();return;}
-  rdWake();
+  if(!ativas.length&&!rdTurno()){rdPararGps();return;}
+  if(ativas.length)rdWake();else if(RD.wake){try{RD.wake.release();}catch(e){}RD.wake=null;}
   if(RD.watch!=null||!navigator.geolocation)return;
-  RD.watch=navigator.geolocation.watchPosition(p=>{RD.pos={lat:p.coords.latitude,lng:p.coords.longitude};if(RD.gpsErr){RD.gpsErr='';rdRender();}rdEnviarPos();},
+  RD.watch=navigator.geolocation.watchPosition(p=>{const primeira=!RD.pos;RD.pos={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy};if(primeira&&rdTurno())rdRadarEnviar(true);if(RD.gpsErr){RD.gpsErr='';rdRender();}rdEnviarPos();if(rdTurno())rdRadarEnviar();},
     err=>{RD.gpsErr=err&&err.code===1?'Localização bloqueada — permita a localização para este site nas configurações do navegador':'Procurando sinal de GPS...';rdRender();},
     {enableHighAccuracy:true,maximumAge:10000,timeout:30000});
 }
