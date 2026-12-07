@@ -1774,10 +1774,11 @@ RENDER.config=function(){
      <div class="card pad">
        <div class="section-title"><h2>Nuvem ☁️ e App do Entregador 🛵</h2></div>
        <div id="syncStatus" style="font-size:12.5px;font-weight:600;margin-bottom:10px">${syncStatusTxt()}</div>
-       ${syncOn()?`<p style="font-size:12px;color:var(--muted);margin-bottom:8px">Os dados ficam salvos online. Pra usar em <b>outro aparelho</b> (outro PC ou celular do balcão): abra o sistema nele, toque em <b>☁️ Conectar este aparelho</b> na tela de login e cole este código. <b>Não mande este código pro entregador</b> — ele abre o sistema todo.</p>
+       ${syncOn()&&!lojaToken()?`<p style="font-size:12.5px;margin-bottom:10px">Este aparelho ainda não está na nuvem.</p><button class="btn btn-primary btn-sm btn-block" style="margin-bottom:8px" onclick="criarLojaNuvem();setTimeout(()=>RENDER.config(),1500)">☁️ Este é o aparelho principal — enviar dados</button><button class="btn btn-ghost btn-sm btn-block" onclick="conectarAparelho()">Conectar a um depósito existente</button>`:''}
+       ${syncOn()&&lojaToken()?`<p style="font-size:12px;color:var(--muted);margin-bottom:8px">Os dados ficam salvos online. Pra usar em <b>outro aparelho</b> (outro PC ou celular do balcão): abra o sistema nele, toque em <b>☁️ Conectar este aparelho</b> na tela de login e cole este código. <b>Não mande este código pro entregador</b> — ele abre o sistema todo.</p>
        <div class="field"><label>Código do depósito (secreto)</label><div style="display:flex;gap:6px"><input readonly value="${esc(lojaToken())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(lojaToken())">Copiar</button></div></div>
        <div style="height:1px;background:var(--line);margin:12px 0"></div>`:''}
-       ${syncOn()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
+       ${syncOn()&&lojaToken()?`<p style="font-size:12px;color:var(--muted);margin-bottom:10px">Mande este link pro entregador abrir no celular dele. Ele entra com o <b>login e a senha</b> cadastrados em Usuários (papel Entregador). Os pedidos aparecem pra ele, e a localização dele aparece no Mapa e no link de rastreio do cliente.</p>
        <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
      </div>
@@ -1790,7 +1791,7 @@ RENDER.config=function(){
          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${['PIX','Dinheiro','Cartão na entrega','Gás do Povo'].map(p=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" class="cf_polp" value="${p}" ${(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo']).includes(p)?'checked':''}> ${p}</label>`).join('')}</div></div>
        <button class="btn btn-primary btn-sm btn-block" onclick="salvarPedidoOnline()">Salvar configuração online</button>
        <a href="${esc(pedirLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block" style="margin-top:8px">Abrir página de pedidos</a>
-       <p style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:8px">⚠️ O link leva os preços e áreas atuais. Mudou preço, produto ou área? Copie e divulgue o link de novo.</p>
+       ${syncOn()?`<p style="font-size:11.5px;color:#12a150;margin-top:8px">✅ Link fixo: mostra sempre os preços atuais e o pedido cai direto na Central de Entregas e no Mapa.</p>`:`<p style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:8px">⚠️ O link leva os preços e áreas atuais. Mudou preço, produto ou área? Copie e divulgue o link de novo.</p>`}
      </div>
      <div class="card pad">
        <div class="section-title"><h2>Resumo do sistema</h2></div>
@@ -2136,7 +2137,7 @@ function abrirRota(id){const v=DB.vendas.find(x=>x.id===id);const c=clienteById(
 function finalizarEntregaMoto(id){const v=DB.vendas.find(x=>x.id===id);if(!v)return;setStatusPedido(v,'Entregue');stopGeoWatch(id);v.coordEntregador=null;save();toast('Entrega finalizada! 🎉','ok');RENDER.minhas();}
 
 /* ========== RASTREAMENTO PÚBLICO (link do cliente) ========== */
-function handleHashRoute(){const h=(location.hash||'');const me=h.match(/#\/entregador\/([A-Za-z0-9_-]+)/);if(me){renderEntregadorApp(me[1]);return true;}const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){olLoadCat();renderPedir();return true;}return false;}
+function handleHashRoute(){const h=(location.hash||'');const me=h.match(/#\/entregador\/([A-Za-z0-9_-]+)/);if(me){renderEntregadorApp(me[1]);return true;}const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){olLoadCat();if(!OL_CAT&&syncOn()&&OL_LOJA){const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';let host=document.getElementById('pedirView');if(!host){host=document.createElement('div');host.id='pedirView';document.body.appendChild(host);}host.style.cssText='position:fixed;inset:0;background:#f4f6fb;z-index:9998;overflow:auto;font-family:Inter,sans-serif;color:#0f1a3a';host.innerHTML='<div style="text-align:center;padding:80px 20px;color:#5b6b8c">Carregando produtos...</div>';olLoadServer().then(()=>renderPedir());}else renderPedir();return true;}return false;}
 function renderTracking(token){
   const v=(DB.vendas||[]).find(x=>x.token===token);
   const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';
@@ -2175,9 +2176,18 @@ async function sbRpc(fn,args){
   if(!r.ok)throw new Error((j&&(j.message||j.hint))||('erro '+r.status));
   return j;
 }
-function lojaToken(){if(!DB.config.syncToken){const a=new Uint8Array(18);window.crypto.getRandomValues(a);DB.config.syncToken='loja_'+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.syncToken;}
+function rndTok(pref,n){const a=new Uint8Array(n);window.crypto.getRandomValues(a);return pref+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');}
+function lojaToken(){return (DB&&DB.config&&DB.config.syncToken)||'';}
+function criarLojaNuvem(){if(!DB.config.syncToken){DB.config.syncToken=rndTok('loja_',18);localStorage.setItem(KEY,JSON.stringify(DB));}cloudSetDirty(true);cloudPush();setTimeout(syncEntregas,500);}
+function pedidoToken(){if(!DB.config.pedidoToken){DB.config.pedidoToken=rndTok('ped_',8);localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.pedidoToken;}
+let PEDTOK_OK=false;
+async function registrarPedidoToken(){if(PEDTOK_OK||!syncOn()||!lojaToken())return;try{const ok=await sbRpc('gas_set_pedido_token',{p_token:lojaToken(),p_pedido_token:pedidoToken()});if(ok){PEDTOK_OK=true;if(!DB.config.pedidoTokenOk){DB.config.pedidoTokenOk=true;save();if(CURRENT==='config'&&!($('#modalBg')&&$('#modalBg').classList.contains('show')))RENDER.config();}}}catch(e){}}
+function perguntarAparelho(){
+  modal('Configurar este aparelho ☁️',`<p style="font-size:14px;line-height:1.6">O sistema agora salva na nuvem. Este aparelho é o <b>principal do depósito</b> (onde já estão os seus cadastros) ou é um aparelho a mais?</p>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal();conectarAparelho()">É um aparelho a mais (conectar)</button><button class="btn btn-primary btn-sm" onclick="closeModal();criarLojaNuvem();toast('Enviando seus dados pra nuvem...','ok')">É o principal</button>`);
+}
 function baseUrl(){let base='https://consigaz-do-jovem.vercel.app/';try{if(location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base;}
-function riderToken(){if(!DB.config.riderToken){const a=new Uint8Array(18);window.crypto.getRandomValues(a);DB.config.riderToken='ent_'+Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.riderToken;}
+function riderToken(){if(!DB.config.riderToken){DB.config.riderToken=rndTok('ent_',18);localStorage.setItem(KEY,JSON.stringify(DB));}return DB.config.riderToken;}
 function entregadorLink(){return baseUrl()+'#/entregador/'+riderToken();}
 function copiarTexto(txt){try{navigator.clipboard.writeText(txt);toast('Link copiado','ok');}catch(e){prompt('Copie o link:',txt);}}
 const ST_RANK={'Pedido recebido':0,'Preparando':1,'Saiu para entrega':2,'Entregue':3,'Cancelado':4};
@@ -2186,7 +2196,7 @@ let SYNC_BUSY=false,SYNC_LAST=null,SYNC_ERR='',SYNC_TIMER=null,SYNC_INNER=false;
 function agendarSync(){if(SYNC_INNER||!syncOn()||!USER)return;clearTimeout(SYNC_TIMER);SYNC_TIMER=setTimeout(syncEntregas,1500);}
 function vendaParaSync(v){const c=clienteById(v.clienteId);return{id:v.id,numero:v.numero,cliente:c?c.nome:'Cliente',telefone:(c&&(c.whatsapp||c.telefone))||v.telefone||'',endereco:v.endereco||enderecoCompleto(c)||'',referencia:(c&&c.referencia)||'',itens:(v.itens||[]).map(i=>i.qtd+'x '+i.nome).join(', '),total:v.total,pagamento:formaResumo(v),obs:v.obs||'',dest_lat:c&&c.lat!=null?String(c.lat):'',dest_lng:c&&c.lng!=null?String(c.lng):'',status:v.status,entregador:v.entregador||'',track_token:v.token};}
 async function syncEntregas(){
-  if(!syncOn()||!USER||SYNC_BUSY)return;SYNC_BUSY=true;
+  if(!syncOn()||!USER||SYNC_BUSY||!lojaToken())return;SYNC_BUSY=true;registrarPedidoToken();
   try{
     const lista=DB.vendas.filter(v=>ST_ATIVOS.includes(v.status)||(v.sync&&!v.syncFim));
     let flags=false;
@@ -2395,7 +2405,7 @@ function cloudAplicar(dados){
   }finally{CLOUD_APPLYING=false;}
 }
 async function cloudPush(){
-  if(!syncOn()||CLOUD_BUSY||!cloudDirty())return;CLOUD_BUSY=true;
+  if(!syncOn()||CLOUD_BUSY||!cloudDirty()||!lojaToken())return;CLOUD_BUSY=true;
   try{
     for(let tent=0;tent<3;tent++){
       const enviado=JSON.parse(JSON.stringify(DB));
@@ -2412,7 +2422,9 @@ async function cloudPull(){
   CLOUD_BUSY=true;let mudou=false;
   try{
     const r=await sbRpc('gas_erp_get',{p_token:DB.config.syncToken});
-    if(r&&r.versao>cloudVer()){cloudAplicar(r.dados);cloudSetBase(r.dados);cloudSetVer(r.versao);mudou=true;}
+    if(r&&r.versao>cloudVer()){const antes=new Set((DB.vendas||[]).map(v=>v.id));cloudAplicar(r.dados);cloudSetBase(r.dados);cloudSetVer(r.versao);mudou=true;
+      const novos=(DB.vendas||[]).filter(v=>!antes.has(v.id)&&v.origem==='Pedido online'&&v.novo);
+      if(novos.length&&USER){try{beep();setTimeout(beep,400);}catch(e){}toast('🔔 Novo pedido online: '+novos.map(v=>'#'+v.numero).join(', '),'ok');setTimeout(()=>geoPendentes(false),1500);}}
     else if(!r){cloudSetDirty(true);}
     CLOUD_ERR='';CLOUD_LAST=new Date();
   }catch(e){CLOUD_ERR=e.message||'sem conexão';}
@@ -2443,7 +2455,7 @@ async function conectarAparelhoOk(){
     const r=await sbRpc('gas_erp_get',{p_token:cod});
     if(!r){toast('Código não encontrado','err');if(b){b.disabled=false;b.textContent='Conectar';}return;}
     DB.config.syncToken=cod;cloudAplicar(r.dados);DB.config.syncToken=cod;localStorage.setItem(KEY,JSON.stringify(DB));
-    cloudSetBase(r.dados);cloudSetVer(r.versao);cloudSetDirty(false);closeModal();toast('Aparelho conectado! Entre com seu usuário e senha.','ok');
+    cloudSetBase(r.dados);cloudSetVer(r.versao);cloudSetDirty(false);closeModal();if(USER)logout();toast('Aparelho conectado! Entre com seu usuário e senha do depósito.','ok');
   }catch(e){toast('Sem conexão com o servidor','err');if(b){b.disabled=false;b.textContent='Conectar';}}
 }
 
@@ -2455,11 +2467,16 @@ function olRestore(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id)
 function b64e(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 function b64d(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return decodeURIComponent(escape(atob(s)));}
 function catalogoPublico(){const c=DB.config;return{e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'],p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
-function olLoadCat(){OL_CAT=null;const m=(location.hash||'').match(/^#\/pedir\/([A-Za-z0-9_-]+)/);if(!m)return;try{const j=JSON.parse(b64d(m[1]));OL_CAT={empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa,pedidoMin,bairros,poligono:[],tempoMedio:0}))};}catch(e){OL_CAT=null;}}
+function olParseCat(j){return{empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco:+preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa:+taxa,pedidoMin:+pedidoMin,bairros,poligono:[],tempoMedio:0}))};}
+let OL_LOJA='';
+function olLoadCat(){OL_CAT=null;OL_SERVER=false;OL_LOJA='';const ml=(location.hash||'').match(/^#\/pedir\/l\/([A-Za-z0-9_-]+)/);if(ml){OL_LOJA=ml[1];return;}const m=(location.hash||'').match(/^#\/pedir\/([A-Za-z0-9_-]+)/);if(!m)return;try{OL_CAT=olParseCat(JSON.parse(b64d(m[1])));}catch(e){OL_CAT=null;}}
+let OL_SERVER=false,OL_GPS=null;
+async function olLoadServer(){if(!syncOn()||!OL_LOJA)return false;try{const j=await sbRpc('gas_pedido_info',{p_loja:OL_LOJA});if(j&&j.p){OL_CAT=olParseCat(j);OL_SERVER=true;return true;}}catch(e){}return false;}
+function olUsarGps(){if(!navigator.geolocation){toast('Seu celular não liberou a localização','err');return;}const b=document.getElementById('ol_gpsbtn');if(b)b.textContent='📍 Pegando localização...';navigator.geolocation.getCurrentPosition(p=>{OL_GPS={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)};renderPedir();},()=>{OL_GPS=null;toast('Não foi possível pegar a localização — o endereço digitado será usado','err');renderPedir();},{enableHighAccuracy:true,timeout:12000,maximumAge:60000});}
 function olProds(){return OL_CAT?OL_CAT.produtos:DB.produtos.filter(p=>p.preco>0);}
 function olProd(id){return olProds().find(p=>p.id===id);}
 function olCob(bairro){const sv=DB.areas;if(OL_CAT)DB.areas=OL_CAT.areas;try{return coberturaCliente({bairro,lat:null,lng:null});}finally{DB.areas=sv;}}
-function pedirLink(){let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir/'+b64e(JSON.stringify(catalogoPublico()));}
+function pedirLink(){if(syncOn()&&lojaToken()&&DB.config.pedidoTokenOk&&DB.config.pedidoToken)return baseUrl()+'#/pedir/l/'+pedidoToken();let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir/'+b64e(JSON.stringify(catalogoPublico()));}
 function waPedidos(){if(OL_CAT&&OL_CAT.wa)return OL_CAT.wa;return (DB.config.whatsappPedidos||DB.config.telefone||'').replace(/\D/g,'');}
 function pagamentosOnline(){if(OL_CAT&&OL_CAT.pg)return OL_CAT.pg;return DB.config.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'];}
 function olTotal(){let s=0;for(const pid in OL_CART){const p=olProd(pid);if(p)s+=p.preco*OL_CART[pid];}return s;}
@@ -2504,8 +2521,9 @@ function renderPedir(){
        <input id="ol_nome" placeholder="Seu nome" value="${OL_CLIENT?esc(OL_CLIENT.nome):''}" style="${olInp()}">
        <div style="display:flex;gap:8px"><input id="ol_cep" placeholder="CEP" value="${OL_CLIENT?esc(OL_CLIENT.cep):''}" style="${olInp()}flex:1"><button onclick="olCep()" style="padding:0 14px;border-radius:10px;background:#eef1f8;color:#12307f;font-weight:700">Buscar</button></div>
        <input id="ol_end" placeholder="Rua" value="${OL_CLIENT?esc(OL_CLIENT.endereco):''}" style="${olInp()}">
-       <div style="display:flex;gap:8px"><input id="ol_num" placeholder="Número" value="${OL_CLIENT?esc(OL_CLIENT.numero):''}" style="${olInp()}width:38%"><input id="ol_bairro" onblur="renderPedir()" placeholder="Bairro" value="${OL_CLIENT?esc(OL_CLIENT.bairro):''}" style="${olInp()}flex:1"></div>
+       <div style="display:flex;gap:8px"><input id="ol_num" placeholder="Número" value="${OL_CLIENT?esc(OL_CLIENT.numero):''}" style="${olInp()}width:38%"><input id="ol_bairro" onchange="setTimeout(renderPedir,250)" placeholder="Bairro" value="${OL_CLIENT?esc(OL_CLIENT.bairro):''}" style="${olInp()}flex:1"></div>
        <input id="ol_ref" placeholder="Ponto de referência (opcional)" value="${OL_CLIENT?esc(OL_CLIENT.referencia):''}" style="${olInp()}">
+       ${OL_SERVER?(OL_GPS?`<div style="padding:11px;border-radius:10px;background:#e6f6ed;color:#12a150;font-weight:700;font-size:13.5px">✅ Localização marcada — o entregador vai direto até você</div>`:`<button id="ol_gpsbtn" onclick="olUsarGps()" style="width:100%;padding:12px;border-radius:10px;background:#eef1f8;color:#12307f;font-weight:800;font-size:14px">📍 Usar minha localização (entrega mais rápida)</button>`):''}
      </div>
      ${cov?`<div style="margin-top:10px;padding:10px 12px;border-radius:10px;font-weight:700;font-size:13px;background:${cov.bg};color:${cov.cor}">${cov.icon} ${cov.k==='ok'?'Entregamos no seu endereço':cov.k==='exp'?'Região em expansão — confirmamos no WhatsApp':'Ainda não entregamos aqui — envie mesmo assim que confirmamos'}${cov.area&&cov.area.taxa?` · taxa ${money(cov.area.taxa)}`:''}</div>`:''}
 
@@ -2518,12 +2536,35 @@ function renderPedir(){
    </div>
    <div style="position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e3e8f2;padding:12px 16px;max-width:560px;margin:0 auto">
      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><span style="color:#5b6b8c;font-size:13px">${itens.length} item(s)</span><b style="font-size:18px">${money(total)}</b></div>
-     <button onclick="enviarPedidoOnline()" style="width:100%;padding:15px;border-radius:12px;background:#12a150;color:#fff;font-weight:800;font-size:16px">📲 ENVIAR PEDIDO PELO WHATSAPP</button>
+     <button onclick="enviarPedidoOnline()" style="width:100%;padding:15px;border-radius:12px;background:#12a150;color:#fff;font-weight:800;font-size:16px">📲 ${OL_SERVER?'ENVIAR PEDIDO':'ENVIAR PEDIDO PELO WHATSAPP'}</button>
    </div>`;
   olRestore();
 }
 function olInp(){return 'width:100%;padding:11px;border:1.5px solid #e3e8f2;border-radius:10px;font-size:14px;margin-bottom:8px;box-sizing:border-box;';}
+async function enviarPedidoServidor(){
+  const g=id=>(document.getElementById(id)||{}).value||'';
+  const itens=olItens();if(!itens.length){toast('Escolha ao menos um produto','err');return;}
+  const nome=g('ol_nome').trim(),fone=g('ol_fone').replace(/\D/g,'');if(!nome||fone.length<10){toast('Informe nome e WhatsApp com DDD','err');return;}
+  const end=g('ol_end').trim(),num=g('ol_num').trim(),bairro=g('ol_bairro').trim();
+  if(!OL_GPS&&!end&&!bairro){toast('Informe o endereço ou toque em "Usar minha localização"','err');return;}
+  const host=document.getElementById('pedirView');
+  const btn=[...document.querySelectorAll('#pedirView button')].find(b=>/ENVIAR PEDIDO/.test(b.textContent));if(btn){btn.disabled=true;btn.textContent='Enviando pedido...';}
+  let pos=OL_GPS;
+  if(!pos&&(end||bairro)){try{const r=await Promise.race([geocodeCliente({endereco:end,numero:num,bairro,cep:g('ol_cep')}),new Promise(ok=>setTimeout(()=>ok(null),6000))]);if(r&&!r.aprox)pos={lat:+r.lat.toFixed(6),lng:+r.lng.toFixed(6)};}catch(e){}}
+  try{
+    const r=await sbRpc('gas_pedido_criar',{p_loja:OL_LOJA,p:{nome,fone,cep:g('ol_cep'),endereco:end,numero:num,bairro,cidade:'',referencia:g('ol_ref'),obs:g('ol_obs'),troco:g('ol_troco'),pagamento:OL_PAY,itens:itens.map(i=>({produtoId:i.produtoId,qtd:i.qtd})),lat:pos?pos.lat:null,lng:pos?pos.lng:null}});
+    const wa=waPedidos();
+    const msg=`Olá! Acabei de fazer o pedido nº ${r.numero} pelo site (${money(r.total)}). Nome: ${nome}.`;
+    if(host)host.innerHTML=`<div style="max-width:520px;margin:0 auto;padding:40px 20px;text-align:center"><div style="font-size:56px">✅</div><h2 style="margin:14px 0">Pedido nº ${r.numero} recebido!</h2><p style="color:#5b6b8c;font-size:14.5px;line-height:1.6">Seu pedido já chegou no sistema do depósito e vai ser preparado agora.<br><b>Total: ${money(r.total)}</b>${r.taxa?` (inclui taxa de entrega de ${money(r.taxa)})`:''}<br>Pagamento: ${esc(OL_PAY)}</p>${wa?`<a href="${waLink(wa,msg)}" target="_blank" style="display:block;margin-top:18px;padding:14px;border-radius:12px;background:#12a150;color:#fff;font-weight:800;text-decoration:none">💬 Falar com o depósito no WhatsApp</a>`:''}<button onclick="OL_CART={};OL_CLIENT=null;OL_FORM={};OL_GPS=null;renderPedir()" style="margin-top:12px;padding:12px 20px;border-radius:10px;background:#12307f;color:#fff;font-weight:700">Fazer outro pedido</button></div>`;
+    OL_CART={};OL_FORM={};OL_GPS=null;
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='📲 ENVIAR PEDIDO';}
+    if(/Informe|Escolha/.test(e.message)){toast(e.message,'err');return;}
+    toast('Sem conexão com o sistema — enviando pelo WhatsApp','err');OL_SERVER=false;enviarPedidoOnline();
+  }
+}
 function enviarPedidoOnline(){
+  if(OL_SERVER&&syncOn()){enviarPedidoServidor();return;}
   const itens=olItens();if(!itens.length){toast('Escolha ao menos um produto','err');return;}
   const g=id=>(document.getElementById(id)||{}).value||'';
   const nome=g('ol_nome').trim(),fone=g('ol_fone').replace(/\D/g,''),cep=g('ol_cep'),end=g('ol_end'),num=g('ol_num'),bairro=g('ol_bairro'),ref=g('ol_ref'),troco=g('ol_troco'),obs=g('ol_obs');
@@ -2650,6 +2691,7 @@ function doLogin(){
   setTimeout(syncEntregas,300);
   setTimeout(()=>geoPendentes(false),3000);
   if(user.senha==='admin'||user.senha==='123')setTimeout(pedirNovaSenha,400);
+  else if(syncOn()&&!lojaToken()&&user.papel==='Administrador')setTimeout(perguntarAparelho,400);
 }
 function pedirNovaSenha(){
   modal('Crie sua senha 🔒',`<p style="font-size:13.5px;margin-bottom:12px">Por segurança, troque a senha padrão de <b>${esc(USER.nome)}</b> antes de começar.</p>
@@ -2657,7 +2699,7 @@ function pedirNovaSenha(){
    <div class="field"><label>Repita a nova senha</label><input type="password" id="ns2"></div>`,
    `<button class="btn btn-primary btn-sm" onclick="salvarNovaSenha()">Salvar senha</button>`);
 }
-function salvarNovaSenha(){const a=$('#ns1').value,b=$('#ns2').value;if(a.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}if(a!==b){toast('As senhas não conferem','err');return;}if(a==='admin'||a==='123'){toast('Escolha uma senha diferente da padrão','err');return;}const u=DB.usuarios.find(x=>x.id===USER.id);if(u)u.senha=a;USER.senha=a;save();closeModal();toast('Senha salva! Guarde bem.','ok');}
+function salvarNovaSenha(){const a=$('#ns1').value,b=$('#ns2').value;if(a.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}if(a!==b){toast('As senhas não conferem','err');return;}if(a==='admin'||a==='123'){toast('Escolha uma senha diferente da padrão','err');return;}const u=DB.usuarios.find(x=>x.id===USER.id);if(u)u.senha=a;USER.senha=a;save();closeModal();toast('Senha salva! Guarde bem.','ok');if(syncOn()&&!lojaToken()&&USER.papel==='Administrador')setTimeout(perguntarAparelho,600);}
 function logout(){USER=null;$('#app').style.display='none';$('#login').style.display='flex';$('#lgPass').value='';}
 $('#lgBtn').onclick=doLogin;
 $('#lgPass').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
