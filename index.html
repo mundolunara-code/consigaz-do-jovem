@@ -579,6 +579,7 @@ const NAV=[
     {id:'caixa',t:'Caixa',ic:'money',sub:'Abertura, fechamento e conferência',roles:['Administrador','Atendente','Financeiro']},
     {id:'clientes',t:'Clientes',ic:'users',sub:'Cadastro e histórico',roles:['Administrador','Atendente','Financeiro']},
     {id:'radar',t:'Radar de Clientes',ic:'target',sub:'Ativos, recuperar e recompra',roles:['Administrador','Atendente','Financeiro']},
+    {id:'lembretes',t:'Lembrete de Gás',ic:'clock',sub:'Clientes com gás acabando',roles:['Administrador','Atendente','Financeiro']},
     {id:'mapa',t:'Mapa de Entregas',ic:'map',sub:'Áreas, cobertura e comercial',roles:['Administrador','Atendente','Financeiro']},
     {id:'entregas',t:'Central de Entregas',ic:'truck',sub:'Pedidos, entregadores e status',roles:['Administrador','Atendente']},
     {id:'minhas',t:'Minhas Entregas',ic:'truck',sub:'Suas entregas do dia',roles:['Entregador']}
@@ -612,6 +613,7 @@ function buildNav(){
       if(it.id==='pagar'){const n=DB.contas.filter(c=>c.status==='vencida'||c.status==='vencendo').length;if(n)badge=`<span class="badge">${n}</span>`;}
       if(it.id==='estoque'){const n=DB.produtos.filter(p=>p.estoque<=p.estoqueMin).length;if(n)badge=`<span class="badge">${n}</span>`;}
       if(it.id==='entregas'){const n=DB.vendas.filter(v=>v.novo).length;if(n)badge=`<span class="badge" style="background:var(--red)">${n} novo${n>1?'s':''}</span>`;}
+      if(it.id==='lembretes'){const n=recompraHoje().length;if(n)badge=`<span class="badge" style="background:#e08a00">${n}</span>`;}
       if(it.id==='caixa'&&DB.caixaAtual){badge=`<span class="badge" style="background:var(--green)">aberto</span>`;}
       a.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[it.ic]}</svg><span>${it.t}</span>${badge}`;
       a.onclick=()=>{go(it.id);closeSidebar();};
@@ -2888,7 +2890,7 @@ function recompraMsg(x){const cfg=recompraCfg();const nome=(x.c.nome||'').split(
   const diasTxt=x.dias>0?'há '+x.dias+' dia(s)':x.dias===0?'hoje':'em '+(-x.dias)+' dia(s)';
   return cfg.msg.replace(/{NOME}/g,nome).replace(/{EMPRESA}/g,DB.config.empresa||'depósito').replace(/{PRODUTO}/g,x.prod).replace(/{DIAS}/g,diasTxt).replace(/{LINK}/g,link?'\n\nPeça rapidinho por aqui: '+link:'');}
 function recompraAvisar(id){const c=clienteById(id);if(!c)return;const x=recompraHoje().find(r=>r.c.id===id)||(()=>{const p=previsaoCliente(c)||{};return{c,prod:produtoMaisComprado(id)||'gás',dias:p.prev?daysBetween(p.prev,today()):0};})();
-  window.open(waLink(c.whatsapp||c.telefone,recompraMsg(x)),'_blank');c.lembreteEm=today();c.lembretes=[...(c.lembretes||[]),today()].slice(-10);save();if(CURRENT==='dashboard')RENDER.dashboard();}
+  window.open(waLink(c.whatsapp||c.telefone,recompraMsg(x)),'_blank');c.lembreteEm=today();c.lembretes=[...(c.lembretes||[]),today()].slice(-10);save();buildNav();if(CURRENT==='dashboard')RENDER.dashboard();}
 function recompraPular(id){const c=clienteById(id);if(!c)return;c.lembreteEm=today();save();if(CURRENT==='dashboard')RENDER.dashboard();}
 function recompraConfig(){const c=recompraCfg();
   const proximos=DB.clientes.map(cl=>{const p=previsaoCliente(cl);return p&&!cl.semLembrete?{cl,...p,d:daysBetween(today(),p.prev)}:null;}).filter(x=>x&&x.d>=-c.depois&&x.d<=7).sort((a,b)=>a.d-b.d);
@@ -2904,15 +2906,59 @@ function recompraConfig(){const c=recompraCfg();
    <div style="font-weight:700;font-size:13px;margin:10px 0 6px">📅 Próximos 7 dias (${proximos.length})</div>
    ${proximos.slice(0,15).map(x=>`<div class="stat-line"><span><b>${esc(x.cl.nome)}</b> <span style="font-size:11.5px;color:var(--muted)">· acaba ${x.d<0?'há '+(-x.d)+' dia(s)':x.d===0?'hoje':'em '+x.d+' dia(s)'} (${fmtDate(x.prev)}) · dura ~${x.dur} dias (${x.fonte})${x.cl.lembreteEm?' · último aviso '+fmtDate(x.cl.lembreteEm):''}</span></span><button class="btn btn-ghost btn-sm" onclick="closeModal();formCliente('${x.cl.id}')">✏️</button></div>`).join('')||'<p style="font-size:12px;color:var(--muted)">Ninguém nos próximos dias.</p>'}`,
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" onclick="recompraConfigSalvar()">Salvar</button>`,true);}
+let LEMB_TAB='hoje',LEMB_BUSCA='';
+function lembLinhas(){const hoje=today();const cfg=recompraCfg();
+  return DB.clientes.map(c=>{const p=previsaoCliente(c);return{c,p,d:p?daysBetween(hoje,p.prev):null,prod:produtoMaisComprado(c.id)||'gás',zap:!!(c.whatsapp||c.telefone),avisadoHoje:c.lembreteEm===hoje};});}
+RENDER.lembretes=function(){
+  const cfg=recompraCfg();const L=lembLinhas();const hoje=recompraHoje();
+  const semana=L.filter(x=>x.p&&!x.c.semLembrete&&x.d>=0&&x.d<=7);
+  const avisados=L.filter(x=>x.c.lembreteEm&&daysBetween(x.c.lembreteEm,today())<=7).sort((a,b)=>b.c.lembreteEm.localeCompare(a.c.lembreteEm));
+  const kpi=(e,cls,l,v,sub)=>`<div class="kpi"><div class="ic ${cls}" style="font-size:18px">${e}</div><div class="lbl">${l}</div><div class="val tnum">${v}</div>${sub?`<div class="sub">${sub}</div>`:''}</div>`;
+  let lista;
+  if(LEMB_TAB==='hoje')lista=hoje.map(x=>({c:x.c,p:{prev:x.prev,dur:x.dur,fonte:x.fonte,u:x.u},d:-x.dias,prod:x.prod,zap:true}));
+  else if(LEMB_TAB==='semana')lista=semana.sort((a,b)=>a.d-b.d);
+  else if(LEMB_TAB==='avisados')lista=avisados;
+  else lista=L.filter(x=>!LEMB_BUSCA||(x.c.nome||'').toLowerCase().includes(LEMB_BUSCA.toLowerCase())).sort((a,b)=>(a.d??9999)-(b.d??9999));
+  const quando=x=>x.p?(x.d<0?`<b style="color:var(--red)">acabou há ${-x.d} dia(s)</b>`:x.d===0?'<b style="color:#e08a00">acaba hoje</b>':`acaba em ${x.d} dia(s)`):'<span style="color:var(--muted)">sem compras</span>';
+  $('#content').innerHTML=`
+   <div class="kpis">
+     ${kpi('🔥','amber','Chamar hoje',hoje.length,cfg.ativo?'':'lembretes desligados')}
+     ${kpi('📅','blue','Acabam nos próximos 7 dias',semana.length)}
+     ${kpi('✅','green','Avisados hoje',L.filter(x=>x.avisadoHoje).length)}
+     ${kpi('🚫','navy','Sem lembrete / sem WhatsApp',L.filter(x=>x.c.semLembrete||!x.zap).length)}
+   </div>
+   <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+     <div class="seg">${[['hoje','Chamar hoje'],['semana','Próximos 7 dias'],['avisados','Avisados'],['todos','Todos os clientes']].map(([k,l])=>`<button class="${LEMB_TAB===k?'active':''}" onclick="LEMB_TAB='${k}';RENDER.lembretes()">${l}</button>`).join('')}</div>
+     <div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap">
+       ${LEMB_TAB==='todos'?`<input placeholder="Buscar cliente..." value="${esc(LEMB_BUSCA)}" oninput="LEMB_BUSCA=this.value;clearTimeout(window._lb);window._lb=setTimeout(()=>{RENDER.lembretes();const i=document.querySelector('#content input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},350)" style="padding:8px 10px;border:1.5px solid var(--line);border-radius:10px">`:''}
+       ${LEMB_TAB==='hoje'&&hoje.length?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="lembProximo()">▶️ Chamar próximo</button>`:''}
+       <button class="btn btn-ghost btn-sm" onclick="recompraConfig()">⚙️ Configurar</button>
+     </div>
+   </div>
+   <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Cliente</th><th>Costuma levar</th><th>Última compra</th><th>Gás dura</th><th>Previsão</th><th>Último aviso</th><th></th></tr></thead><tbody>
+   ${lista.length?lista.map(x=>`<tr style="${x.c.semLembrete?'opacity:.55':''}">
+     <td><b>${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">${esc(x.c.whatsapp||x.c.telefone||'sem WhatsApp')}${x.c.semLembrete?' · 🚫 não avisar':''}</div></td>
+     <td style="font-size:12.5px">${esc(x.prod)}</td>
+     <td style="font-size:12.5px">${x.p?fmtDate(x.p.u):'—'}</td>
+     <td style="font-size:12.5px"><input type="number" min="0" value="${x.c.duracaoGas||''}" placeholder="${x.p?x.p.dur+' (auto)':'—'}" onchange="lembDuracao('${x.c.id}',this.value)" style="width:90px;padding:6px;border:1.5px solid var(--line);border-radius:8px" title="Dias que o gás dura. Vazio = automático"></td>
+     <td style="font-size:12.5px">${quando(x)}${x.p?`<div style="color:var(--muted)">${fmtDate(x.p.prev)}</div>`:''}</td>
+     <td style="font-size:12px;color:var(--muted)">${x.c.lembreteEm?fmtDate(x.c.lembreteEm):'—'}${(x.c.lembretes||[]).length>1?` <span title="${(x.c.lembretes||[]).map(fmtDate).join(', ')}">(${x.c.lembretes.length}x)</span>`:''}</td>
+     <td><div class="pill-actions">${x.zap&&x.p?`<button style="color:#128c43" onclick="recompraAvisar('${x.c.id}');RENDER.lembretes()" title="Mandar lembrete no WhatsApp">📲</button>`:''}<button onclick="lembToggle('${x.c.id}')" title="${x.c.semLembrete?'Voltar a avisar':'Não avisar este cliente'}">${x.c.semLembrete?'🔔':'🚫'}</button><button onclick="formCliente('${x.c.id}')" title="Editar cadastro">✏️</button></div></td>
+   </tr>`).join(''):`<tr><td colspan="7"><div class="empty"><h4>${LEMB_TAB==='hoje'?'Ninguém pra chamar agora 🎉':'Nada por aqui'}</h4><p>${LEMB_TAB==='hoje'?'Veja os próximos 7 dias ou ajuste em ⚙️ Configurar.':''}</p></div></td></tr>`}
+   </tbody></table></div></div>`;
+};
+function lembDuracao(id,v){const c=clienteById(id);if(!c)return;c.duracaoGas=Math.max(0,+v||0);save();toast('Duração do gás de '+c.nome+' salva','ok');RENDER.lembretes();}
+function lembToggle(id){const c=clienteById(id);if(!c)return;c.semLembrete=!c.semLembrete;save();toast(c.semLembrete?c.nome+' não recebe mais lembrete':c.nome+' volta a receber lembrete','ok');buildNav();RENDER.lembretes();}
+function lembProximo(){const x=recompraHoje()[0];if(!x){toast('Todos chamados ✅','ok');return;}recompraAvisar(x.c.id);buildNav();RENDER.lembretes();}
 function recompraConfigSalvar(){DB.config.recompra={ativo:$('#rc_ativo').checked,antes:Math.max(0,+$('#rc_antes').value||0),depois:Math.max(0,+$('#rc_depois').value||0),repetir:Math.max(1,+$('#rc_rep').value||1),duracaoPadrao:Math.max(0,+$('#rc_dur').value||0),msg:$('#rc_msg').value.trim()||RECOMPRA_MSG_PADRAO};save();closeModal();toast('Lembretes configurados','ok');if(RENDER[CURRENT])RENDER[CURRENT]();}
 function recompraCardHTML(){
   const l=recompraHoje();if(!l.length)return'';
   return `<div class="card pad" style="margin-bottom:14px;border:1.5px solid #f5c27a;background:linear-gradient(180deg,#fff8ec,#fff)">
-    <div class="section-title"><h2>🔥 Gás acabando — chame hoje (${l.length})</h2><button class="btn btn-ghost btn-sm" onclick="recompraConfig()">⚙️ Configurar</button></div>
+    <div class="section-title"><h2>🔥 Gás acabando — chame hoje (${l.length})</h2><button class="btn btn-ghost btn-sm" onclick="go('lembretes')">Abrir painel ›</button></div>
     ${l.slice(0,8).map(x=>`<div class="stat-line" style="gap:10px;flex-wrap:wrap">
       <div style="flex:1;min-width:180px"><b>${esc(x.c.nome)}</b><div style="font-size:11.5px;color:var(--muted)">Costuma levar ${esc(x.prod)} · última compra ${fmtDate(x.u)} · ${x.dias>0?'acabou há ~'+x.dias+' dia(s)':x.dias===0?'deve acabar hoje':'deve acabar em '+(-x.dias)+' dia(s)'} · dura ~${x.dur} dias${x.c.lembreteEm?' · último aviso '+fmtDate(x.c.lembreteEm):''}</div></div>
       <div style="display:flex;gap:6px">${(x.c.whatsapp||x.c.telefone)?`<button class="btn btn-sm" style="background:#128c43;color:#fff" onclick="recompraAvisar('${x.c.id}')">📲 Chamar</button>`:''}<button class="btn btn-ghost btn-sm" onclick="recompraPular('${x.c.id}')" title="Já falei / pular">✓</button></div></div>`).join('')}
-    ${l.length>8?`<div style="font-size:12px;color:var(--muted);margin-top:6px">+${l.length-8} outros — <a href="javascript:void(0)" onclick="recompraConfig()">ver todos</a></div>`:''}
+    ${l.length>8?`<div style="font-size:12px;color:var(--muted);margin-top:6px">+${l.length-8} outros — <a href="javascript:void(0)" onclick="go('lembretes')">ver todos</a></div>`:''}
   </div>`;
 }
 function lembreteWa(c){const msg=`Olá, ${c.nome}! 😊 Já faz um tempinho desde sua última compra com a gente. Está precisando de gás? 🔥🛵 É só chamar que entregamos pra você!`;return waLink(c.whatsapp,msg);}
