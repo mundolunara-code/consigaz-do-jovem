@@ -498,7 +498,24 @@ function seed(){
   DB.vendas.push(mkEntrega('c2',[['p1',2],['p6',1]],'Preparando',null,''));
   DB.vendas.push(mkEntrega('c4',[['p1',1],['p4',2]],'Saiu para entrega','u4','Jonas Entregador'));
   DB.vendas.push(mkEntrega('c3',[['p2',1]],'Pedido recebido',null,''));
+  limparDemoDB();
   save();
+}
+
+/* ========== LIMPEZA DOS DADOS DE EXEMPLO (roda 1 vez em cada aparelho) ========== */
+const SEED_EST={p1:[30,30,18],p2:[8,8,4],p3:[4,4,2],p4:[40,0,0],p5:[6,0,0],p6:[25,25,12]};
+function limparDemoDB(){
+  const demoCli=['c1','c2','c3','c4','c5'];
+  DB.vendas=(DB.vendas||[]).filter(v=>!demoCli.includes(v.clienteId));
+  DB.clientes=(DB.clientes||[]).filter(c=>!demoCli.includes(c.id));
+  DB.fornecedores=(DB.fornecedores||[]).filter(f=>!['f1','f2','f3'].includes(f.id));
+  DB.contas=(DB.contas||[]).filter(c=>!['ct1','ct2','ct3','ct4','ct5'].includes(c.id));
+  const cxDemo=c=>c&&c.abertura&&c.abertura.operador==='Bruna Atendente'&&c.abertura.hora==='07:30'&&c.abertura.valorInicial===200;
+  if(cxDemo(DB.caixaAtual))DB.caixaAtual=null;
+  DB.caixas=(DB.caixas||[]).filter(c=>!cxDemo(c));
+  DB.usuarios=(DB.usuarios||[]).filter(u=>!(['u2','u3','u4'].includes(u.id)&&u.senha==='123'));
+  (DB.produtos||[]).forEach(p=>{const e=SEED_EST[p.id];if(e&&p.estoque===e[0]&&(p.cheios||0)===e[1]&&(p.vazios||0)===e[2]){p.estoque=0;p.cheios=0;p.vazios=0;}});
+  DB.config.demoLimpo=true;
 }
 
 /* ========== FIADO / FINANCE HELPERS ========== */
@@ -1786,7 +1803,7 @@ function copiarPedirLink(){const el=$('#cf_pedirlink');if(!el)return;el.select&&
 function exportBackup(){const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='backup_consigaz_'+today()+'.json';a.click();toast('Backup baixado','ok');}
 function importBackup(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=e=>{try{const d=JSON.parse(e.target.result);if(!d.clientes||!d.produtos)throw 0;DB=d;save();toast('Backup restaurado','ok');buildNav();go('dashboard');}catch(err){toast('Arquivo inválido','err');}};r.readAsText(f);}
 function iniciarUsoReal(){confirmDel('Apaga vendas, clientes, fiado, contas a pagar, fornecedores e caixas de EXEMPLO. Mantém produtos, áreas do mapa, usuários e configurações. Continuar?',()=>{DB.vendas=[];DB.clientes=[];DB.contas=[];DB.fornecedores=[];DB.caixas=[];DB.caixaAtual=null;DB.config.usoRealDesde=today();save();toast('Pronto! Agora confira preços/estoque dos produtos e troque as senhas dos usuários','ok');buildNav();go('dashboard');});}
-function resetDados(){confirmDel('Isto apaga TODOS os dados e volta ao estado inicial de demonstração. Continuar?',()=>{localStorage.removeItem(KEY);seed();toast('Dados reiniciados','ok');buildNav();go('dashboard');});}
+function resetDados(){confirmDel('Isto apaga TODOS os dados (vendas, clientes, fiado, contas, caixas) e volta o sistema ao zero. Continuar?',()=>{localStorage.removeItem(KEY);seed();toast('Dados reiniciados','ok');buildNav();go('dashboard');});}
 
 /* ========== IMPRESSÃO TÉRMICA (CUPOM) ========== */
 function printHTML(inner,titulo){
@@ -2494,7 +2511,15 @@ function doLogin(){
   const first=NAV.flatMap(g=>g.items).find(allowed);
   CURRENT=first.id;go(first.id);
   setTimeout(syncEntregas,300);
+  if(user.senha==='admin'||user.senha==='123')setTimeout(pedirNovaSenha,400);
 }
+function pedirNovaSenha(){
+  modal('Crie sua senha 🔒',`<p style="font-size:13.5px;margin-bottom:12px">Por segurança, troque a senha padrão de <b>${esc(USER.nome)}</b> antes de começar.</p>
+   <div class="field"><label>Nova senha (mín. 4 caracteres)</label><input type="password" id="ns1"></div>
+   <div class="field"><label>Repita a nova senha</label><input type="password" id="ns2"></div>`,
+   `<button class="btn btn-primary btn-sm" onclick="salvarNovaSenha()">Salvar senha</button>`);
+}
+function salvarNovaSenha(){const a=$('#ns1').value,b=$('#ns2').value;if(a.length<4){toast('A senha precisa de pelo menos 4 caracteres','err');return;}if(a!==b){toast('As senhas não conferem','err');return;}if(a==='admin'||a==='123'){toast('Escolha uma senha diferente da padrão','err');return;}const u=DB.usuarios.find(x=>x.id===USER.id);if(u)u.senha=a;USER.senha=a;save();closeModal();toast('Senha salva! Guarde bem.','ok');}
 function logout(){USER=null;$('#app').style.display='none';$('#login').style.display='flex';$('#lgPass').value='';}
 $('#lgBtn').onclick=doLogin;
 $('#lgPass').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
@@ -2598,6 +2623,7 @@ if(!DB.config.waTemplates)DB.config.waTemplates={
 };
 DB.clientes.forEach(c=>{if(c.cpf==null)c.cpf='';if(c.nascimento==null)c.nascimento='';if(c.cep==null)c.cep='';if(c.lat==null)c.lat=null;if(c.lng==null)c.lng=null;if(c.estado==null)c.estado='';if(c.origem==null)c.origem='';});
 DB.produtos.forEach(p=>{if(!p.categoria)p.categoria='Outros';});
+if(!DB.config.demoLimpo)limparDemoDB();
 DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status:v.status,ts:(v.data||today())+'T'+(v.hora||'00:00')}]:[];if(v.entregadorId==null)v.entregadorId=null;if(v.token==null)v.token=null;if(v.coordEntregador==null)v.coordEntregador=null;});
 save();
 
