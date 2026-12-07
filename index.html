@@ -344,7 +344,8 @@ const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelect
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const money=n=>(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const num=n=>(n||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-const today=()=>new Date().toISOString().slice(0,10);
+const isoLocal=d=>{const x=d||new Date();return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');};
+const today=()=>isoLocal(new Date());
 const nowTime=()=>new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
 const fmtDate=d=>d?new Date(d+'T00:00:00').toLocaleDateString('pt-BR'):'—';
 const fmtDateTime=iso=>iso?new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
@@ -398,8 +399,8 @@ let DB=null, USER=null;
 function save(){localStorage.setItem(KEY,JSON.stringify(DB));}
 function load(){const r=localStorage.getItem(KEY);if(r){try{DB=JSON.parse(r);return true;}catch(e){}}return false;}
 function seed(){
-  const d=today(), y=new Date(); const dm=n=>{const x=new Date(y);x.setDate(x.getDate()-n);return x.toISOString().slice(0,10);};
-  const dp=n=>{const x=new Date(y);x.setDate(x.getDate()+n);return x.toISOString().slice(0,10);};
+  const d=today(), y=new Date(); const dm=n=>{const x=new Date(y);x.setDate(x.getDate()-n);return isoLocal(x);};
+  const dp=n=>{const x=new Date(y);x.setDate(x.getDate()+n);return isoLocal(x);};
   DB={
    config:{empresa:'Consigaz do Jovem',slogan:'Energia que move seu futuro',telefone:'(21) 99302-6719',pixKey:'21993026719',endereco:'',cnpj:'',larguraCupom:'80',
      mapCenter:[-22.925,-43.68],mapZoom:12,
@@ -603,7 +604,8 @@ function confirmDel(msg,cb){
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-red btn-sm" id="confDel">Excluir</button>`);
   $('#confDel').onclick=()=>{cb();closeModal();};
 }
-function waLink(num,text){return`https://wa.me/55${(num||'').replace(/\D/g,'')}${text?'?text='+encodeURIComponent(text):''}`;}
+function waNum(num){let d=(num||'').replace(/\D/g,'');if(!(d.startsWith('55')&&d.length>=12))d='55'+d;return d;}
+function waLink(num,text){return`https://wa.me/${waNum(num)}${text?'?text='+encodeURIComponent(text):''}`;}
 
 const RENDER={};
 /* ========== DASHBOARD ========== */
@@ -713,7 +715,7 @@ RENDER.dashboard=function(){
   const CB=cs.getPropertyValue('--blue').trim(),CN=cs.getPropertyValue('--navy').trim(),CR=cs.getPropertyValue('--red').trim(),CG=cs.getPropertyValue('--green').trim(),CA=cs.getPropertyValue('--amber').trim();
   Chart.defaults.font.family="Inter";Chart.defaults.font.size=11;Chart.defaults.color='#8a97b4';
   // dia
-  const days=[...Array(14)].map((_,i)=>{const x=new Date();x.setDate(x.getDate()-(13-i));return x.toISOString().slice(0,10);});
+  const days=[...Array(14)].map((_,i)=>{const x=new Date();x.setDate(x.getDate()-(13-i));return isoLocal(x);});
   CHARTS.dia=new Chart($('#chDia'),{type:'bar',data:{labels:days.map(d=>fmtDate(d).slice(0,5)),datasets:[{data:days.map(d=>vendasDoDia(d).reduce((s,v)=>s+v.total,0)),backgroundColor:CB,borderRadius:6,maxBarThickness:26}]},options:{plugins:{legend:{display:false}},scales:{y:{ticks:{callback:v=>'R$'+v}},x:{grid:{display:false}}},maintainAspectRatio:false}});
   // pagamento
   CHARTS.pag=new Chart($('#chPag'),{type:'doughnut',data:{labels:['Dinheiro','PIX','Cartão','Fiado'],datasets:[{data:[din,pix,cart,fiado],backgroundColor:[CG,CN,CB,CA],borderWidth:2,borderColor:'#fff'}]},options:{cutout:'62%',plugins:{legend:{position:'bottom',labels:{padding:12,usePointStyle:true,pointStyle:'circle'}}},maintainAspectRatio:false}});
@@ -796,7 +798,7 @@ function renderCart(){
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--muted);margin:14px 0 6px">Forma de pagamento</div>
     <div class="pay-methods">${pays.map(([p,i])=>`<button class="${PDV_PAY===p?'active':''}" onclick="PDV_PAY='${p}';renderCart()">${ic(i)}${p}</button>`).join('')}</div>
-    ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${new Date(Date.now()+6*864e5).toISOString().slice(0,10)}"></div>`:''}
+    ${PDV_PAY==='Fiado'||PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+6*864e5))}"></div>`:''}
     ${PDV_PAY==='Misto'?`<div class="field" style="margin-bottom:8px"><label>Valor pago agora (restante vira fiado)</label><input type="number" id="pdvPago" placeholder="0,00" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
     ${PDV_PAY==='Gás do Povo'?`<div class="field" style="margin-bottom:8px"><label>Identificador / comprovante Gás do Povo (opcional)</label><input id="pdvGP" placeholder="Ex.: NIS, código da operação..." style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
     <button class="btn btn-primary btn-block" style="margin-top:6px;padding:13px" onclick="finalizarVenda()">${ic('check')} Finalizar venda · ${money(total)}</button>`;
@@ -1548,7 +1550,7 @@ function delFornecedor(id){confirmDel('Excluir este fornecedor?',()=>{DB.fornece
 /* ========== RELATÓRIOS ========== */
 let REL_INI='', REL_FIM='', REL_TIPO='fechamento';
 RENDER.relatorios=function(){
-  if(!REL_INI){const x=new Date();x.setDate(x.getDate()-6);REL_INI=x.toISOString().slice(0,10);REL_FIM=today();}
+  if(!REL_INI){const x=new Date();x.setDate(x.getDate()-6);REL_INI=isoLocal(x);REL_FIM=today();}
   const tipos=[['fechamento','Fechamento por dia (produtos)'],['vendas','Vendas'],['faturamento','Faturamento'],['gaspovo','Gás do Povo'],['origem','Origem dos clientes'],['fiado','Fiado / A receber'],['pagar','Contas a pagar'],['inadimplentes','Inadimplentes'],['estoque','Estoque'],['topprod','Mais vendidos'],['topcli','Melhores clientes'],['pagamentos','Formas de pagamento'],['cancelamentos','Cancelamentos (motivos)']];
   $('#content').innerHTML=`
    <div class="card pad" style="margin-bottom:16px">
@@ -1571,7 +1573,7 @@ RENDER.relatorios=function(){
 };
 function relPeriodo(k){const x=new Date();let ini=new Date();
   if(k==='hoje'){}else if(k==='semana'){ini.setDate(ini.getDate()-6);}else if(k==='15'){ini.setDate(ini.getDate()-14);}else if(k==='30'){ini.setDate(ini.getDate()-29);}else if(k==='mes'){ini.setDate(1);}
-  REL_INI=ini.toISOString().slice(0,10);REL_FIM=today();$('#relIni').value=REL_INI;$('#relFim').value=REL_FIM;gerarRelatorio();}
+  REL_INI=isoLocal(ini);REL_FIM=today();$('#relIni').value=REL_INI;$('#relFim').value=REL_FIM;gerarRelatorio();}
 function inRange(d){return d>=REL_INI&&d<=REL_FIM;}
 let REL_DATA={cols:[],rows:[],title:''};
 function gerarRelatorio(){
@@ -1739,6 +1741,7 @@ RENDER.config=function(){
        <p style="font-size:12.5px;color:var(--muted);margin-bottom:14px">Os dados ficam salvos neste navegador. Faça backups periódicos para não perder informações.</p>
        <button class="btn btn-ghost btn-sm btn-block" style="margin-bottom:8px" onclick="exportBackup()">${ic('down')} Baixar backup (.json)</button>
        <label class="btn btn-ghost btn-sm btn-block" style="margin-bottom:8px;cursor:pointer">${ic('up')} Restaurar backup<input type="file" accept=".json" style="display:none" onchange="importBackup(this)"></label>
+       <button class="btn btn-primary btn-sm btn-block" style="margin-bottom:8px" onclick="iniciarUsoReal()">🚀 Começar uso real (apagar dados de exemplo)</button>
        <button class="btn btn-red btn-sm btn-block" onclick="resetDados()">${ic('trash')} Zerar todos os dados</button>
      </div>
      <div class="card pad">
@@ -1756,6 +1759,7 @@ RENDER.config=function(){
          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px">${['PIX','Dinheiro','Cartão na entrega','Gás do Povo'].map(p=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" class="cf_polp" value="${p}" ${(c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo']).includes(p)?'checked':''}> ${p}</label>`).join('')}</div></div>
        <button class="btn btn-primary btn-sm btn-block" onclick="salvarPedidoOnline()">Salvar configuração online</button>
        <a href="${esc(pedirLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block" style="margin-top:8px">Abrir página de pedidos</a>
+       <p style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-top:8px">⚠️ O link leva os preços e áreas atuais. Mudou preço, produto ou área? Copie e divulgue o link de novo.</p>
      </div>
      <div class="card pad">
        <div class="section-title"><h2>Resumo do sistema</h2></div>
@@ -1774,6 +1778,7 @@ function salvarPedidoOnline(){DB.config.whatsappPedidos=$('#cf_wapedidos').value
 function copiarPedirLink(){const el=$('#cf_pedirlink');if(!el)return;el.select&&el.select();try{navigator.clipboard.writeText(el.value);toast('Link copiado','ok');}catch(e){try{document.execCommand('copy');toast('Link copiado','ok');}catch(_){toast('Copie manualmente','err');}}}
 function exportBackup(){const blob=new Blob([JSON.stringify(DB,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='backup_consigaz_'+today()+'.json';a.click();toast('Backup baixado','ok');}
 function importBackup(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=e=>{try{const d=JSON.parse(e.target.result);if(!d.clientes||!d.produtos)throw 0;DB=d;save();toast('Backup restaurado','ok');buildNav();go('dashboard');}catch(err){toast('Arquivo inválido','err');}};r.readAsText(f);}
+function iniciarUsoReal(){confirmDel('Apaga vendas, clientes, fiado, contas a pagar, fornecedores e caixas de EXEMPLO. Mantém produtos, áreas do mapa, usuários e configurações. Continuar?',()=>{DB.vendas=[];DB.clientes=[];DB.contas=[];DB.fornecedores=[];DB.caixas=[];DB.caixaAtual=null;DB.config.usoRealDesde=today();save();toast('Pronto! Agora confira preços/estoque dos produtos e troque as senhas dos usuários','ok');buildNav();go('dashboard');});}
 function resetDados(){confirmDel('Isto apaga TODOS os dados e volta ao estado inicial de demonstração. Continuar?',()=>{localStorage.removeItem(KEY);seed();toast('Dados reiniciados','ok');buildNav();go('dashboard');});}
 
 /* ========== IMPRESSÃO TÉRMICA (CUPOM) ========== */
@@ -1956,7 +1961,7 @@ function renderMapPanel(){
        <div style="font-size:12px;color:var(--muted);line-height:1.7">Bairros: ${esc((a.bairros||[]).join(', ')||'—')}<br>Taxa ${money(a.taxa)}${a.pedidoMin?` · mín ${money(a.pedidoMin)}`:''} · ~${a.tempoMedio} min</div>
        <div style="display:flex;gap:6px;margin-top:10px"><button class="btn btn-ghost btn-sm" onclick="formArea('${a.id}')">Editar</button><button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="delArea('${a.id}')">Excluir</button></div></div>`).join('')}`;
   }else if(MAP_TAB==='comercial'){
-    if(!COM_INI){const x=new Date();x.setDate(x.getDate()-29);COM_INI=x.toISOString().slice(0,10);COM_FIM=today();}
+    if(!COM_INI){const x=new Date();x.setDate(x.getDate()-29);COM_INI=isoLocal(x);COM_FIM=today();}
     const periodos=[['hoje','Hoje'],['ontem','Ontem'],['7','7 dias'],['30','30 dias'],['mes','Este mês']];
     p.innerHTML=`
      <div class="card pad"><div class="section-title"><h2>Mapa comercial</h2></div>
@@ -1994,8 +1999,8 @@ function renderMapPanel(){
   }
 }
 function comPeriodo(k){const x=new Date();let ini=new Date(),fim=today();
-  if(k==='hoje'){}else if(k==='ontem'){ini.setDate(ini.getDate()-1);fim=ini.toISOString().slice(0,10);}else if(k==='7'){ini.setDate(ini.getDate()-6);}else if(k==='30'){ini.setDate(ini.getDate()-29);}else if(k==='mes'){ini.setDate(1);}
-  COM_INI=ini.toISOString().slice(0,10);COM_FIM=fim;renderMapPanel();}
+  if(k==='hoje'){}else if(k==='ontem'){ini.setDate(ini.getDate()-1);fim=isoLocal(ini);}else if(k==='7'){ini.setDate(ini.getDate()-6);}else if(k==='30'){ini.setDate(ini.getDate()-29);}else if(k==='mes'){ini.setDate(1);}
+  COM_INI=isoLocal(ini);COM_FIM=fim;renderMapPanel();}
 function formArea(id,poligono){
   const a=id?(DB.areas||[]).find(x=>x.id===id):{nome:'',cor:'#1e56d6',status:'atende',taxa:8,pedidoMin:0,tempoMedio:40,bairros:[],ceps:[],poligono:poligono||[]};
   modal(id?'Editar área':'Nova área de atendimento',`
@@ -2057,7 +2062,7 @@ function abrirRota(id){const v=DB.vendas.find(x=>x.id===id);const c=clienteById(
 function finalizarEntregaMoto(id){const v=DB.vendas.find(x=>x.id===id);if(!v)return;setStatusPedido(v,'Entregue');stopGeoWatch(id);v.coordEntregador=null;save();toast('Entrega finalizada! 🎉','ok');RENDER.minhas();}
 
 /* ========== RASTREAMENTO PÚBLICO (link do cliente) ========== */
-function handleHashRoute(){const h=(location.hash||'');const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){renderPedir();return true;}return false;}
+function handleHashRoute(){const h=(location.hash||'');const m=h.match(/#\/acompanhar\/([A-Za-z0-9_-]+)/);if(m){renderTracking(m[1]);return true;}if(h.indexOf('#/pedir')===0){olLoadCat();renderPedir();return true;}return false;}
 function renderTracking(token){
   const v=(DB.vendas||[]).find(x=>x.token===token);
   const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';
@@ -2077,26 +2082,37 @@ function renderTracking(token){
     </div>
     <p style="opacity:.6;font-size:12px;text-align:center;margin-top:14px">Atualize a página para ver a posição mais recente.</p>
   </div>`;
-  if(window.L){setTimeout(()=>{try{const dest=(c&&c.lat!=null)?[c.lat,c.lng]:DB.config.mapCenter;const m=L.map('trkMap').setView(v.coordEntregador?[v.coordEntregador.lat,v.coordEntregador.lng]:dest,14);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(m);if(c&&c.lat!=null)L.marker([c.lat,c.lng]).addTo(m).bindPopup('Destino');if(v.coordEntregador)L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(m).bindPopup('Entregador');}catch(e){}},120);}
+  if(window.L){setTimeout(()=>{try{const dest=(c&&c.lat!=null)?[c.lat,c.lng]:DB.config.mapCenter;const m=L.map('trkMap').setView(v.coordEntregador?[v.coordEntregador.lat,v.coordEntregador.lng]:dest,14);L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap, © CARTO'}).addTo(m);if(c&&c.lat!=null)L.marker([c.lat,c.lng]).addTo(m).bindPopup('Destino');if(v.coordEntregador)L.circleMarker([v.coordEntregador.lat,v.coordEntregador.lng],{radius:9,color:'#fff',weight:3,fillColor:'#12a150',fillOpacity:1}).addTo(m).bindPopup('Entregador');}catch(e){}},120);}
 }
 
 /* ========== PEDIDO ONLINE (público /pedir) ========== */
-let OL_CART={}, OL_CLIENT=null, OL_PAY='PIX';
-function pedirLink(){let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir';}
-function waPedidos(){return (DB.config.whatsappPedidos||DB.config.telefone||'').replace(/\D/g,'');}
-function pagamentosOnline(){return DB.config.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'];}
-function olTotal(){let s=0;for(const pid in OL_CART){const p=prodById(pid);if(p)s+=p.preco*OL_CART[pid];}return s;}
-function olItens(){const a=[];for(const pid in OL_CART){if(OL_CART[pid]>0){const p=prodById(pid);if(p)a.push({produtoId:pid,nome:p.nome,qtd:OL_CART[pid],unit:p.preco});}}return a;}
+let OL_CART={}, OL_CLIENT=null, OL_PAY='PIX', OL_CAT=null, OL_FORM={};
+const OL_FIELDS=['ol_fone','ol_nome','ol_cep','ol_end','ol_num','ol_bairro','ol_ref','ol_troco','ol_obs'];
+function olSnap(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if(el)OL_FORM[id]=el.value;});}
+function olRestore(){OL_FIELDS.forEach(id=>{const el=document.getElementById(id);if(el&&OL_FORM[id])el.value=OL_FORM[id];});}
+function b64e(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function b64d(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return decodeURIComponent(escape(atob(s)));}
+function catalogoPublico(){const c=DB.config;return{e:c.empresa||'',s:c.slogan||'',w:(c.whatsappPedidos||c.telefone||'').replace(/\D/g,''),pg:c.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'],p:DB.produtos.filter(p=>p.preco>0).map(p=>[p.id,p.nome,p.preco]),a:(DB.areas||[]).map(a=>[a.nome,a.status,a.taxa||0,a.pedidoMin||0,a.bairros||[]])};}
+function olLoadCat(){OL_CAT=null;const m=(location.hash||'').match(/^#\/pedir\/([A-Za-z0-9_-]+)/);if(!m)return;try{const j=JSON.parse(b64d(m[1]));OL_CAT={empresa:j.e,slogan:j.s,wa:j.w,pg:j.pg,produtos:(j.p||[]).map(([id,nome,preco])=>({id,nome,preco})),areas:(j.a||[]).map(([nome,status,taxa,pedidoMin,bairros],i)=>({id:'pa'+i,nome,status,taxa,pedidoMin,bairros,poligono:[],tempoMedio:0}))};}catch(e){OL_CAT=null;}}
+function olProds(){return OL_CAT?OL_CAT.produtos:DB.produtos.filter(p=>p.preco>0);}
+function olProd(id){return olProds().find(p=>p.id===id);}
+function olCob(bairro){const sv=DB.areas;if(OL_CAT)DB.areas=OL_CAT.areas;try{return coberturaCliente({bairro,lat:null,lng:null});}finally{DB.areas=sv;}}
+function pedirLink(){let base='https://seudeposito.com.br';try{if(location&&location.origin&&location.origin.indexOf('http')===0)base=location.origin+location.pathname;}catch(e){}return base+'#/pedir/'+b64e(JSON.stringify(catalogoPublico()));}
+function waPedidos(){if(OL_CAT&&OL_CAT.wa)return OL_CAT.wa;return (DB.config.whatsappPedidos||DB.config.telefone||'').replace(/\D/g,'');}
+function pagamentosOnline(){if(OL_CAT&&OL_CAT.pg)return OL_CAT.pg;return DB.config.pagamentosOnline||['PIX','Dinheiro','Cartão na entrega','Gás do Povo'];}
+function olTotal(){let s=0;for(const pid in OL_CART){const p=olProd(pid);if(p)s+=p.preco*OL_CART[pid];}return s;}
+function olItens(){const a=[];for(const pid in OL_CART){if(OL_CART[pid]>0){const p=olProd(pid);if(p)a.push({produtoId:pid,nome:p.nome,qtd:OL_CART[pid],unit:p.preco});}}return a;}
 function olQty(pid,d){OL_CART[pid]=Math.max(0,(OL_CART[pid]||0)+d);if(OL_CART[pid]===0)delete OL_CART[pid];renderPedir();}
-function olCoverage(){const bairro=(document.getElementById('ol_bairro')||{}).value||'';if(!bairro)return null;return coberturaCliente({bairro,lat:null,lng:null});}
+function olCoverage(){const bairro=(document.getElementById('ol_bairro')||{}).value||'';if(!bairro)return null;return olCob(bairro);}
 function olPhoneLookup(){const el=document.getElementById('ol_fone');if(!el)return;const digs=el.value.replace(/\D/g,'');if(digs.length<10)return;const c=DB.clientes.find(x=>(x.whatsapp||'').replace(/\D/g,'')===digs||(x.telefone||'').replace(/\D/g,'')===digs);if(c){OL_CLIENT=c;renderPedir();try{toast&&toast('Cliente reconhecido: '+c.nome,'ok');}catch(e){}}}
-async function olCep(){const el=document.getElementById('ol_cep');if(!el)return;const r=await viaCep(el.value);if(!r)return;const set=(id,v)=>{const e=document.getElementById(id);if(e&&v)e.value=v;};set('ol_end',r.endereco);set('ol_bairro',r.bairro);set('ol_cidade',r.cidade);renderPedir();}
-function olRepetir(){if(!OL_CLIENT)return;const vs=comprasCliente(OL_CLIENT.id);if(!vs.length){toast('Sem pedidos anteriores','err');return;}const last=vs[vs.length-1];OL_CART={};last.itens.forEach(i=>{if(prodById(i.produtoId))OL_CART[i.produtoId]=(OL_CART[i.produtoId]||0)+i.qtd;});renderPedir();}
+async function olCep(){const el=document.getElementById('ol_cep');if(!el)return;const r=await viaCep(el.value);if(!r)return;const set=(id,v)=>{const e=document.getElementById(id);if(e&&v){e.value=v;OL_FORM[id]=v;}};set('ol_end',r.endereco);set('ol_bairro',r.bairro);set('ol_cidade',r.cidade);renderPedir();}
+function olRepetir(){if(!OL_CLIENT)return;const vs=comprasCliente(OL_CLIENT.id);if(!vs.length){toast('Sem pedidos anteriores','err');return;}const last=vs[vs.length-1];OL_CART={};last.itens.forEach(i=>{if(olProd(i.produtoId))OL_CART[i.produtoId]=(OL_CART[i.produtoId]||0)+i.qtd;});renderPedir();}
 function renderPedir(){
+  olSnap();
   const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';
   let host=document.getElementById('pedirView');if(!host){host=document.createElement('div');host.id='pedirView';document.body.appendChild(host);}
   host.style.cssText='position:fixed;inset:0;background:#f4f6fb;z-index:9998;overflow:auto;font-family:Inter,sans-serif;color:#0f1a3a';
-  const prods=DB.produtos.filter(p=>p.preco>0);
+  const prods=olProds();
   const cov=olCoverage();
   const total=olTotal();const itens=olItens();
   const pays=pagamentosOnline().slice();if(OL_CLIENT&&OL_CLIENT.fiadoAutorizado)pays.push('Fiado');
@@ -2105,8 +2121,8 @@ function renderPedir(){
    <div style="max-width:560px;margin:0 auto;padding:16px 16px 120px">
      <div style="text-align:center;padding:14px 0">
        <div style="font-size:34px">🔥🛵</div>
-       <h2 style="margin:6px 0;font-size:20px">${esc(DB.config.empresa||'Pedir Gás')}</h2>
-       <div style="color:#5b6b8c;font-size:13px">${esc(DB.config.slogan||'Peça em 1 minuto, entregamos rápido')}</div>
+       <h2 style="margin:6px 0;font-size:20px">${esc((OL_CAT?OL_CAT.empresa:DB.config.empresa)||'Pedir Gás')}</h2>
+       <div style="color:#5b6b8c;font-size:13px">${esc((OL_CAT?OL_CAT.slogan:DB.config.slogan)||'Peça em 1 minuto, entregamos rápido')}</div>
      </div>
      ${OL_CLIENT?`<div style="background:#e6f6ed;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:13.5px">👋 Olá, <b>${esc(OL_CLIENT.nome)}</b>! Que bom te ver de novo.
        ${comprasCliente(OL_CLIENT.id).length?`<button onclick="olRepetir()" style="display:block;width:100%;margin-top:10px;padding:12px;border-radius:10px;background:#12307f;color:#fff;font-weight:800;font-size:14px">🔁 PEDIR O MESMO NOVAMENTE</button>`:''}</div>`:''}
@@ -2142,6 +2158,7 @@ function renderPedir(){
      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><span style="color:#5b6b8c;font-size:13px">${itens.length} item(s)</span><b style="font-size:18px">${money(total)}</b></div>
      <button onclick="enviarPedidoOnline()" style="width:100%;padding:15px;border-radius:12px;background:#12a150;color:#fff;font-weight:800;font-size:16px">📲 ENVIAR PEDIDO PELO WHATSAPP</button>
    </div>`;
+  olRestore();
 }
 function olInp(){return 'width:100%;padding:11px;border:1.5px solid #e3e8f2;border-radius:10px;font-size:14px;margin-bottom:8px;box-sizing:border-box;';}
 function enviarPedidoOnline(){
@@ -2149,12 +2166,13 @@ function enviarPedidoOnline(){
   const g=id=>(document.getElementById(id)||{}).value||'';
   const nome=g('ol_nome').trim(),fone=g('ol_fone').replace(/\D/g,''),cep=g('ol_cep'),end=g('ol_end'),num=g('ol_num'),bairro=g('ol_bairro'),ref=g('ol_ref'),troco=g('ol_troco'),obs=g('ol_obs');
   if(!nome||!fone){toast('Informe nome e WhatsApp','err');return;}
-  const total=olTotal();const cov=coberturaCliente({bairro,lat:null,lng:null});
+  const total=olTotal();const cov=olCob(bairro);
   const endereco=`${end}, ${num}${bairro?' - '+bairro:''}`;
   // monta mensagem para o WhatsApp do depósito (funciona entre aparelhos)
   const linhas=['*NOVO PEDIDO ONLINE* 🔔','',`*Cliente:* ${nome}`,`*WhatsApp:* ${fone}`,`*Endereço:* ${endereco}`];
   if(ref)linhas.push(`*Referência:* ${ref}`);
-  linhas.push('',...itens.map(i=>`• ${i.qtd}x ${i.nome} — ${money(i.qtd*i.unit)}`),'',`*Total:* ${money(total)}`,`*Pagamento:* ${OL_PAY}${OL_PAY==='Dinheiro'&&troco?` (troco p/ ${troco})`:''}`);
+  const txE=(cov.area&&cov.area.taxa)||0;
+  linhas.push('',...itens.map(i=>`• ${i.qtd}x ${i.nome} — ${money(i.qtd*i.unit)}`),'',...(txE?[`*Taxa de entrega:* ${money(txE)}`]:[]),`*Total:* ${money(total+txE)}`,`*Pagamento:* ${OL_PAY}${OL_PAY==='Dinheiro'&&troco?` (troco p/ ${troco})`:''}`);
   if(obs)linhas.push(`*Obs:* ${obs}`);
   if(cov.k==='nao')linhas.push('','⚠️ *Endereço fora da área cadastrada — requer confirmação*');
   const msg=linhas.join('\n');
@@ -2163,13 +2181,13 @@ function enviarPedidoOnline(){
     let c=DB.clientes.find(x=>(x.whatsapp||'').replace(/\D/g,'')===fone||(x.telefone||'').replace(/\D/g,'')===fone);
     if(!c){c={id:uid(),nome,telefone:fone,whatsapp:fone,cep,endereco:end,numero:num,bairro,cidade:g('ol_cidade'),referencia:ref,lat:null,lng:null,origem:'Pedido online',cpf:'',nascimento:'',estado:'',obs:'',dataCadastro:today()};DB.clientes.push(c);}
     const numero=(DB.vendas.reduce((m,v)=>Math.max(m,v.numero||1000),1000))+1;
-    DB.vendas.push({id:uid(),numero,clienteId:c.id,itens,subtotal:total,desconto:0,taxaEntrega:(cov.area&&cov.area.taxa)||0,total:total+((cov.area&&cov.area.taxa)||0),pagamentos:[{forma:OL_PAY,valor:total}],recebimentos:[],vencimento:'',status:'Pedido recebido',entregador:'',entregadorId:null,token:null,coordEntregador:null,timeline:[{status:'Pedido recebido',ts:today()+'T'+nowTime()}],data:today(),hora:nowTime(),endereco,telefone:fone,obs:obs+(troco?` | Troco p/ ${troco}`:''),origem:'Pedido online',novo:true,foraArea:cov.k==='nao'});
+    DB.vendas.push({id:uid(),numero,clienteId:c.id,itens,subtotal:total,desconto:0,taxaEntrega:(cov.area&&cov.area.taxa)||0,total:total+((cov.area&&cov.area.taxa)||0),pagamentos:[{forma:OL_PAY,valor:total+((cov.area&&cov.area.taxa)||0)}],recebimentos:[],vencimento:'',status:'Pedido recebido',entregador:'',entregadorId:null,token:null,coordEntregador:null,timeline:[{status:'Pedido recebido',ts:today()+'T'+nowTime()}],data:today(),hora:nowTime(),endereco,telefone:fone,obs:obs+(troco?` | Troco p/ ${troco}`:''),origem:'Pedido online',novo:true,foraArea:cov.k==='nao'});
     save();
   }catch(e){}
   window.open(waLink(waPedidos(),msg),'_blank');
   const host=document.getElementById('pedirView');
-  if(host)host.innerHTML=`<div style="max-width:520px;margin:0 auto;padding:40px 20px;text-align:center"><div style="font-size:52px">✅</div><h2 style="margin:14px 0">Pedido enviado!</h2><p style="color:#5b6b8c;font-size:14px;line-height:1.6">Seu pedido foi encaminhado para o nosso WhatsApp. Já vamos confirmar e preparar tudo. Obrigado! 💙</p><button onclick="OL_CART={};OL_CLIENT=null;renderPedir()" style="margin-top:20px;padding:12px 20px;border-radius:10px;background:#12307f;color:#fff;font-weight:700">Fazer outro pedido</button></div>`;
-  OL_CART={};
+  if(host)host.innerHTML=`<div style="max-width:520px;margin:0 auto;padding:40px 20px;text-align:center"><div style="font-size:52px">✅</div><h2 style="margin:14px 0">Pedido enviado!</h2><p style="color:#5b6b8c;font-size:14px;line-height:1.6">Seu pedido foi encaminhado para o nosso WhatsApp. Já vamos confirmar e preparar tudo. Obrigado! 💙</p><button onclick="OL_CART={};OL_CLIENT=null;OL_FORM={};renderPedir()" style="margin-top:20px;padding:12px 20px;border-radius:10px;background:#12307f;color:#fff;font-weight:700">Fazer outro pedido</button></div>`;
+  OL_CART={};OL_FORM={};
 }
 
 /* ========== INTELIGÊNCIA DO CLIENTE ========== */
@@ -2184,7 +2202,7 @@ function produtoMaisComprado(cliId){const pv={};comprasCliente(cliId).forEach(v=
 function formaMaisUsada(cliId){const fp={};comprasCliente(cliId).forEach(v=>(v.pagamentos||[]).forEach(p=>fp[p.forma]=(fp[p.forma]||0)+1));const e=Object.entries(fp).sort((a,b)=>b[1]-a[1])[0];return e?e[0]:null;}
 function ticketMedioCliente(cliId){const vs=comprasCliente(cliId);return vs.length?vs.reduce((s,v)=>s+v.total,0)/vs.length:0;}
 function aniversariantesHoje(){const t=today().slice(5);return DB.clientes.filter(c=>c.nascimento&&c.nascimento.slice(5)===t);}
-function proximosAniversarios(dias){const now=new Date(today());now.setHours(0,0,0,0);const out=[];DB.clientes.forEach(c=>{if(!c.nascimento)return;const p=c.nascimento.split('-');if(p.length<3)return;let nb=new Date(now.getFullYear(),+p[1]-1,+p[2]);if(nb<now)nb=new Date(now.getFullYear()+1,+p[1]-1,+p[2]);const diff=Math.round((nb-now)/864e5);if(diff>=0&&diff<=dias)out.push({c,diff});});return out.sort((a,b)=>a.diff-b.diff);}
+function proximosAniversarios(dias){const now=new Date(today()+'T00:00:00');const out=[];DB.clientes.forEach(c=>{if(!c.nascimento)return;const p=c.nascimento.split('-');if(p.length<3)return;let nb=new Date(now.getFullYear(),+p[1]-1,+p[2]);if(nb<now)nb=new Date(now.getFullYear()+1,+p[1]-1,+p[2]);const diff=Math.round((nb-now)/864e5);if(diff>=0&&diff<=dias)out.push({c,diff});});return out.sort((a,b)=>a.diff-b.diff);}
 function repetirPedido(cliId){const vs=comprasCliente(cliId);if(!vs.length){toast('Cliente sem compras anteriores','err');return;}const last=vs[vs.length-1];CART=last.itens.map(i=>({produtoId:i.produtoId,nome:i.nome,unit:(prodById(i.produtoId)?.preco)||i.unit,qtd:i.qtd}));PDV_CLIENT=cliId;PDV_PAY='Dinheiro';PDV_DESC=0;PDV_TAXA=0;closeModal();go('vendas');toast('Último pedido carregado no PDV','ok');}
 function lembreteWa(c){const msg=`Olá, ${c.nome}! 😊 Já faz um tempinho desde sua última compra com a gente. Está precisando de gás? 🔥🛵 É só chamar que entregamos pra você!`;return waLink(c.whatsapp,msg);}
 
@@ -2373,7 +2391,7 @@ DB.clientes.forEach(c=>{if(c.cpf==null)c.cpf='';if(c.nascimento==null)c.nascimen
 DB.produtos.forEach(p=>{if(!p.categoria)p.categoria='Outros';});
 DB.vendas.forEach(v=>{if(!Array.isArray(v.timeline))v.timeline=v.status?[{status:v.status,ts:(v.data||today())+'T'+(v.hora||'00:00')}]:[];if(v.entregadorId==null)v.entregadorId=null;if(v.token==null)v.token=null;if(v.coordEntregador==null)v.coordEntregador=null;});
 save();
-$('#lgUser').value='admin';$('#lgPass').value='admin';
+
 // rotas públicas (#/acompanhar/TOKEN e #/pedir) — NÃO dependem de licença
 window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');if(tv||pv){if(tv)tv.remove();if(pv)pv.remove();location.reload();}}});
 (function(){
