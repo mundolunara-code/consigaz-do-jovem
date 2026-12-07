@@ -910,7 +910,7 @@ function renderVendasRecentes(){
   const tb=$('#vendasTbody');if(!tb)return;
   const list=[...DB.vendas].sort((a,b)=>(b.data+b.hora).localeCompare(a.data+a.hora)).slice(0,12);
   tb.innerHTML=list.length?list.map(v=>{const c=clienteById(v.clienteId);const sf=statusFiado(v);
-    return`<tr><td class="t-strong">#${v.numero}</td><td>${esc(c?.nome||'Avulso')}</td><td>${v.itens.reduce((s,i)=>s+i.qtd,0)} un</td><td class="t-money">${money(v.total)}</td><td>${formaResumo(v)}</td><td>${statusVendaTag(v.status)}</td><td style="font-size:12px;color:var(--muted)">${fmtDate(v.data)} ${v.hora}</td><td><div class="pill-actions"><button onclick="verVenda('${v.id}')" title="Ver">${ic('eye')}</button><button onclick="imprimirCupom('${v.id}')" title="Imprimir cupom">${ic('print')}</button></div></td></tr>`;
+    return`<tr><td class="t-strong">#${v.numero}</td><td>${esc(c?.nome||'Avulso')}</td><td>${v.itens.reduce((s,i)=>s+i.qtd,0)} un</td><td class="t-money">${money(v.total)}</td><td>${formaResumo(v)}</td><td>${statusVendaTag(v.status)}</td><td style="font-size:12px;color:var(--muted)">${fmtDate(v.data)} ${v.hora}</td><td><div class="pill-actions"><button onclick="verVenda('${v.id}')" title="Ver">${ic('eye')}</button><button onclick="imprimirCupom('${v.id}')" title="Imprimir cupom">${ic('print')}</button>${USER&&USER.papel==='Administrador'?`<button class="danger" onclick="excluirVenda('${v.id}')" title="Excluir venda">${ic('trash')}</button>`:''}</div></td></tr>`;
   }).join(''):'<tr><td colspan="8"><div class="empty">'+ic('cart')+'<h4>Nenhuma venda ainda</h4><p>Registre a primeira venda acima.</p></div></td></tr>';
 }
 function statusVendaTag(s){const m={'Pedido recebido':'blue','Preparando':'amber','Saiu para entrega':'navy','Entregue':'green','Cancelado':'red'};return`<span class="tag ${m[s]||'gray'}"><span class="dot"></span>${s}</span>`;}
@@ -938,10 +938,33 @@ function verVenda(id){
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
      ${c?.whatsapp?`<button class="btn btn-ghost btn-sm" style="color:#128c43" onclick="enviarWhats('${v.id}')">${ic('wa')} Avisar cliente (${esc(v.status)})</button>`:''}
    </div>
-  `,`<button class="btn btn-ghost btn-sm" onclick="imprimirCupom('${v.id}')">${ic('print')} Cupom</button><label style="flex:1;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px">Status <select id="vStatus" style="padding:8px;border:1.5px solid var(--line);border-radius:8px">${['Pedido recebido','Preparando','Saiu para entrega','Entregue','Cancelado'].map(s=>`<option ${v.status===s?'selected':''}>${s}</option>`).join('')}</select></label><button class="btn btn-primary btn-sm" onclick="setVendaStatus('${v.id}')">Salvar status</button>`,true);
+  `,`${USER&&USER.papel==='Administrador'?`<button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="closeModal();excluirVenda('${v.id}')">${ic('trash')} Excluir</button>`:''}<button class="btn btn-ghost btn-sm" onclick="imprimirCupom('${v.id}')">${ic('print')} Cupom</button><label style="flex:1;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px">Status <select id="vStatus" style="padding:8px;border:1.5px solid var(--line);border-radius:8px">${['Pedido recebido','Preparando','Saiu para entrega','Entregue','Cancelado'].map(s=>`<option ${v.status===s?'selected':''}>${s}</option>`).join('')}</select></label><button class="btn btn-primary btn-sm" onclick="setVendaStatus('${v.id}')">Salvar status</button>`,true);
 }
 function setVendaStatus(id){const v=DB.vendas.find(x=>x.id===id);const novo=$('#vStatus').value;if(novo==='Cancelado'){closeModal();cancelarPedido(id);return;}setStatusPedido(v,novo);if(novo==='Saiu para entrega'&&!v.token)v.token='trk'+Math.random().toString(36).slice(2,10);if(novo==='Entregue')v.coordEntregador=null;save();closeModal();toast('Status atualizado','ok');if(CURRENT==='vendas')renderVendasRecentes();if(CURRENT==='entregas')RENDER.entregas();if(CURRENT==='minhas')RENDER.minhas();}
 const MOTIVOS_CANCEL=['Cliente desistiu','Preço','Demora','Endereço','Sem estoque','Problema no pagamento','Pedido duplicado','Outro'];
+function excluirVenda(id){
+  if(!USER||USER.papel!=='Administrador'){toast('Só o administrador pode excluir vendas','err');return;}
+  const v=DB.vendas.find(x=>x.id===id);if(!v)return;const c=clienteById(v.clienteId);
+  const baixou=v.origem!=='Pedido online'&&v.status!=='Cancelado';
+  modal('🗑️ Excluir venda #'+v.numero,`
+   <p style="font-size:13.5px;line-height:1.6">Excluir a venda <b>#${v.numero}</b> de <b>${esc(c?.nome||'Avulso')}</b> — <b>${money(v.total)}</b> (${esc(formaResumo(v))}) de ${fmtDate(v.data)} ${esc(v.hora||'')}?</p>
+   <p style="font-size:12.5px;color:var(--muted);margin:8px 0">Ela some do caixa, do fiado, dos relatórios e do app do entregador. Não dá pra desfazer.</p>
+   <div style="font-size:12.5px;margin-bottom:8px">${v.itens.map(i=>i.qtd+'x '+esc(i.nome)).join(', ')}</div>
+   <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" id="exEstoque" ${baixou?'checked':''} style="width:auto"> Devolver os produtos ao estoque</label>
+   <div class="field" style="margin-top:10px"><label>Motivo (fica registrado)</label><input id="exMotivo" placeholder="Ex.: venda lançada errada, duplicada..."></div>`,
+   `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Voltar</button><button class="btn btn-red btn-sm" onclick="excluirVendaOk('${v.id}')">Excluir venda</button>`);
+}
+async function excluirVendaOk(id){
+  const v=DB.vendas.find(x=>x.id===id);if(!v)return;
+  const devolver=$('#exEstoque')&&$('#exEstoque').checked;const motivo=($('#exMotivo')&&$('#exMotivo').value)||'';
+  if(devolver)(v.itens||[]).forEach(i=>{const p=prodById(i.produtoId);if(p){p.estoque=(+p.estoque||0)+i.qtd;if(p.controlaVasilhame){p.cheios=(+p.cheios||0)+i.qtd;p.vazios=Math.max(0,(+p.vazios||0)-i.qtd);}}});
+  if(syncOn()&&lojaToken()&&v.sync&&ST_ATIVOS.includes(v.status)){try{await sbRpc('gas_sync',{p_token:lojaToken(),p_nome:DB.config.empresa||'',p_entregas:[{...vendaParaSync(v),status:'Cancelado'}],p_entregadores:entregadores().filter(u=>u.login&&u.senha).map(u=>({login:u.login,nome:u.nome,pin:u.senha})),p_rider_token:riderToken()});}catch(e){}}
+  DB.config.vendasExcluidas=[...(DB.config.vendasExcluidas||[]),{numero:v.numero,total:v.total,data:v.data,cliente:(clienteById(v.clienteId)||{}).nome||'Avulso',motivo,por:USER?USER.nome:'',em:today()+' '+nowTime()}].slice(-100);
+  DB.config.excluidosVendas=[...new Set([...(DB.config.excluidosVendas||[]),id])].slice(-500);
+  DB.vendas=DB.vendas.filter(x=>x.id!==id);
+  save();closeModal();toast('Venda #'+v.numero+' excluída','ok');buildNav();
+  if(CURRENT==='vendas'){try{renderVendasRecentes();}catch(e){}}else if(RENDER[CURRENT])RENDER[CURRENT]();
+}
 function cancelarPedido(id){
   modal('Cancelar pedido',`<p style="font-size:13.5px;color:var(--muted);margin-bottom:10px">Informe o motivo do cancelamento (para o relatório de perdas):</p>
    <div class="field"><label>Motivo</label><select id="cancMotivo" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px">${MOTIVOS_CANCEL.map(m=>`<option>${m}</option>`).join('')}</select></div>
@@ -1943,6 +1966,7 @@ RENDER.config=function(){
        <div class="field"><label>Link do app do entregador</label><div style="display:flex;gap:6px"><input readonly value="${esc(entregadorLink())}" style="flex:1"><button class="btn btn-ghost btn-sm" onclick="copiarTexto(entregadorLink())">Copiar</button></div></div>
        <a href="${esc(entregadorLink())}" target="_blank" class="btn btn-ghost btn-sm btn-block">Abrir app do entregador</a>`:''}
      </div>
+     ${(c.vendasExcluidas||[]).length?`<div class="card pad"><div class="section-title"><h2>🗑️ Vendas excluídas (últimas)</h2></div>${(c.vendasExcluidas||[]).slice(-10).reverse().map(x=>`<div class="stat-line"><span style="font-size:12.5px">#${x.numero} · ${esc(x.cliente)} · ${money(x.total)}<div style="font-size:11px;color:var(--muted)">excluída ${esc(x.em)} por ${esc(x.por)}${x.motivo?' — '+esc(x.motivo):''}</div></span></div>`).join('')}</div>`:''}
      <div class="card pad">
        <div class="section-title"><h2>🚚 Taxa de entrega</h2></div>
        <p style="font-size:12px;color:var(--muted);margin-bottom:8px">A entrega é <b>grátis</b>. A taxa só entra quando o pagamento é <b>Gás do Povo</b> (no caixa). Cada área do mapa pode ter a sua; esta é a usada quando o cliente não está em nenhuma área.</p>
@@ -2740,9 +2764,12 @@ function cloudMerge(remoto,local){
       else out.push((b===undefined||!jeq(l,b))?l:rx);});
     (local[k]||[]).forEach(l=>{if(!l||l.id==null||vistos[l.id])return;const b=bm[l.id];if(b===undefined||!jeq(l,b))out.push(l);});
     r[k]=out;});
+  const tomb=new Set([...(((remoto||{}).config||{}).excluidosVendas||[]),...((local.config||{}).excluidosVendas||[])]);
+  if(tomb.size)r.vendas=(r.vendas||[]).filter(x=>!x||!tomb.has(x.id));
   const bc=base.config||{},lc=local.config||{};r.config=Object.assign({},r.config||{});
   Object.keys(lc).forEach(k=>{if(!jeq(lc[k],bc[k]))r.config[k]=lc[k];});
   if(!jeq(local.caixaAtual,base.caixaAtual))r.caixaAtual=local.caixaAtual;
+  if(tomb.size)r.config.excluidosVendas=[...tomb].slice(-500);
   return r;
 }
 function cloudAplicar(dados){
@@ -2750,6 +2777,7 @@ function cloudAplicar(dados){
   try{
     const tok=DB&&DB.config&&DB.config.syncToken;
     DB=dados;DB.config=DB.config||{};if(tok)DB.config.syncToken=tok;
+    if((DB.config.excluidosVendas||[]).length){const t=new Set(DB.config.excluidosVendas);DB.vendas=(DB.vendas||[]).filter(x=>!x||!t.has(x.id));}
     CLOUD_COLS.forEach(k=>{if(!Array.isArray(DB[k]))DB[k]=[];});
     localStorage.setItem(KEY,JSON.stringify(DB));
     if(USER){const u=DB.usuarios.find(x=>x.id===USER.id);if(u)USER=u;}
