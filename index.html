@@ -877,6 +877,10 @@ function renderCart(){
     ${PDV_PAY==='Fiado'||(PDV_PAY==='Misto'&&splitFalta(total)>0.009)?`<div class="field" style="margin-bottom:8px"><label>Vencimento do fiado</label><input type="date" id="pdvVenc" value="${isoLocal(new Date(Date.now()+fiadoCfg().prazoDias*864e5))}"></div>`:''}
     ${PDV_PAY==='Misto'&&fiadoCfg().acrescimoPct>0?`<div style="font-size:11.5px;color:var(--amber-d,#8a5a00);margin-bottom:8px">A parte que ficar no fiado leva o acréscimo do fiado.</div>`:''}
     ${PDV_PAY==='Gás do Povo'||(PDV_PAY==='Misto'&&PDV_SPLIT.some(x=>x.forma==='Gás do Povo'))?`<div class="field" style="margin-bottom:8px"><label>Identificador / comprovante Gás do Povo (opcional)</label><input id="pdvGP" placeholder="Ex.: NIS, código da operação..." style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px"></div>`:''}
+    <div class="field" style="margin:8px 0"><label>🛵 Entrega</label><select onchange="PDV_ENTREGADOR=this.value" style="width:100%;padding:9px;border:1.5px solid var(--line);border-radius:10px;font-weight:600">
+      <option value="" ${!PDV_ENTREGADOR?'selected':''}>Entrega — qualquer entregador pega</option>
+      ${entregadores().map(u=>`<option value="${u.id}" ${PDV_ENTREGADOR===u.id?'selected':''}>Entrega — enviar para ${esc(u.nome)}</option>`).join('')}
+      <option value="balcao" ${PDV_ENTREGADOR==='balcao'?'selected':''}>🏪 Retirada no balcão (sem entrega)</option></select></div>
     <button class="btn btn-primary btn-block" style="margin-top:6px;padding:13px" onclick="finalizarVenda()">${ic('check')} Finalizar venda · ${money(total)}</button>`;
 }
 function finalizarVenda(){
@@ -898,6 +902,8 @@ function finalizarVenda(){
   const numero=(DB.vendas.reduce((m,v)=>Math.max(m,v.numero||1000),1000))+1;
   const venda={id:uid(),numero,clienteId:PDV_CLIENT||null,itens:CART.map(i=>({...i})),subtotal:sub,desconto:PDV_DESC,taxaEntrega:PDV_TAXA,total,pagamentos,recebimentos:[],vencimento:venc,
     status:'Pedido recebido',entregador:'',entregadorId:null,token:null,coordEntregador:null,timeline:[{status:'Pedido recebido',ts:today()+'T'+nowTime()}],data:today(),hora:nowTime(),endereco:c?`${c.endereco}, ${c.numero}${c.bairro?' - '+c.bairro:''}`:'',telefone:c?.telefone||'',obs:'',gasPovoId:gpId,operador:USER?.nome||''};
+  if(PDV_ENTREGADOR==='balcao'){venda.status='Entregue';venda.retirada=true;venda.timeline=[{status:'Entregue',ts:today()+'T'+nowTime()}];}
+  else if(PDV_ENTREGADOR){const u=DB.usuarios.find(x=>x.id===PDV_ENTREGADOR);if(u){venda.entregadorId=u.id;venda.entregador=u.nome;}}
   DB.vendas.push(venda);
   // baixa estoque
   CART.forEach(i=>{const p=prodById(i.produtoId);if(p){p.estoque=Math.max(0,p.estoque-i.qtd);if(p.controlaVasilhame){p.cheios=Math.max(0,p.cheios-i.qtd);p.vazios+=i.qtd;}}});
@@ -1004,8 +1010,8 @@ RENDER.vendasdia=function(){
      <select onchange="VD.status=this.value;RENDER.vendasdia()" style="padding:8px;border:1.5px solid var(--line);border-radius:10px">${[['todas','Todas'],['validas','Válidas'],['canceladas','Canceladas']].map(([k,l])=>`<option value="${k}" ${VD.status===k?'selected':''}>${l}</option>`).join('')}</select>
      <select onchange="VD.forma=this.value;RENDER.vendasdia()" style="padding:8px;border:1.5px solid var(--line);border-radius:10px"><option value="todas">Todas as formas</option>${formas.map(f=>`<option ${VD.forma===f?'selected':''}>${f}</option>`).join('')}</select>
    </div>
-   <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Nº</th><th>Hora</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th><th></th></tr></thead><tbody>
-   ${lista.length?lista.map(v=>{const c=clienteById(v.clienteId);const canc=v.status==='Cancelado';
+   <div class="card"><div class="tbl-wrap"><table><thead><tr><th>Nº</th><th>Hora</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Pagamento</th><th>Status</th><th>Entregador</th><th></th></tr></thead><tbody>
+   ${lista.length?lista.map(v=>{const c=clienteById(v.clienteId);const canc=v.status==='Cancelado';const ativa=['Pedido recebido','Preparando','Saiu para entrega'].includes(v.status);
      return`<tr style="${canc?'opacity:.55':''}"><td class="t-strong">#${v.numero}${v.origem==='Pedido online'?' <span title="Pedido online">🌐</span>':''}${(v.edicoes||[]).length?' <span title="Editada">✏️</span>':''}</td>
        <td style="font-size:12px">${VD.ini!==VD.fim?fmtDate(v.data)+' ':''}${esc(v.hora||'')}</td>
        <td>${esc(c?.nome||'Avulso')}</td>
@@ -1013,7 +1019,8 @@ RENDER.vendasdia=function(){
        <td class="t-money" style="${canc?'text-decoration:line-through':''}">${money(v.total)}${v.desconto?`<div style="font-size:11px;color:var(--muted)">desc. ${money(v.desconto)}</div>`:''}</td>
        <td style="font-size:12px">${(v.pagamentos||[]).map(p=>esc(p.forma)+(v.pagamentos.length>1?' '+money(p.valor):'')).join('<br>')}</td>
        <td>${statusVendaTag(v.status)}${canc&&v.motivoCancelamento?`<div style="font-size:11px;color:var(--muted)">${esc(v.motivoCancelamento)}</div>`:''}</td>
-       <td><div class="pill-actions"><button onclick="verVenda('${v.id}')" title="Ver">${ic('eye')}</button>${podeEditarVenda()&&!canc?`<button onclick="editarVenda('${v.id}')" title="Editar / mudar valor">✏️</button>`:''}${!canc?`<button onclick="cancelarPedido('${v.id}')" title="Cancelar venda">❌</button>`:(podeEditarVenda()?`<button onclick="reativarVenda('${v.id}')" title="Desfazer cancelamento">↩️</button>`:'')}<button onclick="imprimirCupom('${v.id}')" title="Cupom">${ic('print')}</button>${USER&&USER.papel==='Administrador'?`<button class="danger" onclick="excluirVenda('${v.id}')" title="Excluir">${ic('trash')}</button>`:''}</div></td></tr>`;}).join(''):`<tr><td colspan="8"><div class="empty">${ic('cart')}<h4>Nenhuma venda ${per}</h4></div></td></tr>`}
+       <td style="font-size:12px">${ativa?`<select onchange="atribuirEntregador('${v.id}',this.value)" style="padding:6px;border:1.5px solid var(--line);border-radius:8px;max-width:150px"><option value="">Qualquer um</option>${entregadores().map(u=>`<option value="${u.id}" ${(v.entregadorId===u.id||(!v.entregadorId&&v.entregador===u.nome))?'selected':''}>${esc(u.nome)}</option>`).join('')}</select>`:(v.retirada?'🏪 Balcão':esc(v.entregador||'—'))}</td>
+       <td><div class="pill-actions"><button onclick="verVenda('${v.id}')" title="Ver">${ic('eye')}</button>${podeEditarVenda()&&!canc?`<button onclick="editarVenda('${v.id}')" title="Editar / mudar valor">✏️</button>`:''}${!canc?`<button onclick="cancelarPedido('${v.id}')" title="Cancelar venda">❌</button>`:(podeEditarVenda()?`<button onclick="reativarVenda('${v.id}')" title="Desfazer cancelamento">↩️</button>`:'')}<button onclick="imprimirCupom('${v.id}')" title="Cupom">${ic('print')}</button>${USER&&USER.papel==='Administrador'?`<button class="danger" onclick="excluirVenda('${v.id}')" title="Excluir">${ic('trash')}</button>`:''}</div></td></tr>`;}).join(''):`<tr><td colspan="9"><div class="empty">${ic('cart')}<h4>Nenhuma venda ${per}</h4></div></td></tr>`}
    </tbody></table></div></div>`;
 };
 function estoqueVenda(v,sinal){if(!v||v.origem==='Pedido online')return;(v.itens||[]).forEach(i=>{const p=prodById(i.produtoId);if(p){p.estoque=Math.max(0,(+p.estoque||0)+sinal*i.qtd);if(p.controlaVasilhame){p.cheios=Math.max(0,(+p.cheios||0)+sinal*i.qtd);p.vazios=Math.max(0,(+p.vazios||0)-sinal*i.qtd);}}});}
@@ -1762,7 +1769,7 @@ RENDER.entregas=function(){
           <div style="font-size:11.5px;color:var(--muted);margin-top:4px">${v.itens.map(i=>i.qtd+'x '+i.nome).join(', ')}</div>
           <div style="margin-top:8px"><span class="tag gray">${formaResumo(v)}</span></div>
           ${v.recebEntregador?`<div style="margin-top:6px;font-size:11.5px;color:#128c43;font-weight:700">💰 ${esc(v.recebEntregador.por||'Entregador')}: ${esc(v.recebEntregador.forma)}${v.recebEntregador.forma!=='Fiado'&&v.recebEntregador.forma!=='Já estava pago'?' '+money(v.recebEntregador.valor):''}${v.recebEntregador.troco?' · troco '+money(v.recebEntregador.troco):''}</div>`:''}
-          ${st==='Pedido recebido'||st==='Preparando'?`<select onchange="atribuirEntregador('${v.id}',this.value)" style="width:100%;margin-top:8px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:12px"><option value="">${v.entregador?esc(v.entregador):'Atribuir entregador...'}</option>${ents.map(u=>`<option value="${u.id}" ${v.entregadorId===u.id?'selected':''}>${esc(u.nome)}</option>`).join('')}</select>`:v.entregador?`<div style="font-size:11.5px;color:var(--navy);font-weight:600;margin-top:8px">🛵 ${esc(v.entregador)}</div>`:''}
+          ${st==='Pedido recebido'||st==='Preparando'?`<select onchange="atribuirEntregador('${v.id}',this.value)" style="width:100%;margin-top:8px;padding:7px;border:1.5px solid var(--line);border-radius:8px;font-size:12px"><option value="">Qualquer entregador pega</option>${ents.map(u=>`<option value="${u.id}" ${(v.entregadorId===u.id||(!v.entregadorId&&v.entregador===u.nome))?'selected':''}>Enviar para ${esc(u.nome)}</option>`).join('')}</select>`:v.entregador?`<div style="font-size:11.5px;color:var(--navy);font-weight:600;margin-top:8px">🛵 ${esc(v.entregador)}</div>`:''}
           <div style="display:flex;gap:6px;margin-top:8px">
             ${st!=='Entregue'?`<button class="btn btn-primary btn-sm" style="flex:1" onclick="avancarEntrega('${v.id}')">${st==='Saiu para entrega'?'Entregue ✓':'Avançar →'}</button>`:'<div style="flex:1;text-align:center;color:var(--green);font-weight:700;font-size:12px">'+ic('check')+' Concluído</div>'}
             <button class="btn btn-ghost btn-sm" onclick="verVenda('${v.id}')" title="Detalhes">${ic('eye')}</button>
@@ -1788,7 +1795,7 @@ function avancarEntrega(id){
   if(c&&c.whatsapp&&(DB.config.waTemplates||{})[v.status]){modal('Atualizar cliente?',`<p style="font-size:14px">Enviar aviso de "<b>${esc(v.status)}</b>" para ${esc(c.nome)} no WhatsApp?</p>`,`<button class="btn btn-ghost btn-sm" onclick="closeModal();RENDER.entregas()">Agora não</button><button class="btn btn-primary btn-sm" onclick="closeModal();enviarWhats('${v.id}','${v.status}');RENDER.entregas()">${ic('wa')} Enviar</button>`);}
   else RENDER.entregas();
 }
-function atribuirEntregador(id,uid_){if(!uid_)return;const v=DB.vendas.find(x=>x.id===id);const u=DB.usuarios.find(x=>x.id===uid_);if(!v||!u)return;v.entregadorId=u.id;v.entregador=u.nome;save();toast('Atribuído a '+u.nome,'ok');RENDER.entregas();}
+function atribuirEntregador(id,uid_){const v=DB.vendas.find(x=>x.id===id);if(!v)return;if(!uid_){v.entregadorId=null;v.entregador='';save();toast('Pedido liberado para qualquer entregador','ok');}else{const u=DB.usuarios.find(x=>x.id===uid_);if(!u)return;v.entregadorId=u.id;v.entregador=u.nome;save();toast('Pedido #'+v.numero+' enviado para '+u.nome,'ok');}if(RENDER[CURRENT])RENDER[CURRENT]();}
 
 /* ========== FORNECEDORES ========== */
 RENDER.fornecedores=function(){
@@ -2726,6 +2733,7 @@ function rdRender(){
     ${RD.lista.length?RD.lista.map(t=>{const minha=t.entregador===RD.nome;const cor=t.status==='Saiu para entrega'?'#12a150':t.status==='Preparando'?'#e08a00':'#1e56d6';
       return`<div style="background:#12233d;border-radius:16px;padding:16px;margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">#${t.numero}</b><span style="background:${cor};border-radius:20px;padding:4px 10px;font-size:12px;font-weight:800">${esc(t.status)}</span></div>
+        ${minha&&t.status!=='Saiu para entrega'?'<div style="margin-top:6px;font-size:12px;font-weight:800;color:#5ee08f">📌 Enviado pra você pelo depósito</div>':''}
         <div style="font-size:16px;font-weight:800;margin-top:8px">${esc(t.cliente||'')}</div>
         <div style="font-size:14px;opacity:.85;margin-top:4px">📍 ${esc(t.endereco||'—')}</div>
         ${t.referencia?`<div style="font-size:13px;opacity:.7">↳ ${esc(t.referencia)}</div>`:''}
