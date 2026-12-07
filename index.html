@@ -1181,7 +1181,7 @@ function formCliente(id,cb){
    `<button class="btn btn-ghost btn-sm" onclick="closeModal()">Cancelar</button><button class="btn btn-primary btn-sm" id="saveCli">Salvar cliente</button>`);
   const upCov=()=>{const lat=parseFloat($('#f_lat').value),lng=parseFloat($('#f_lng').value);const tmp={lat:isNaN(lat)?null:lat,lng:isNaN(lng)?null:lng,bairro:$('#f_bairro').value};const cov=coberturaCliente(tmp);const n=$('#covNote');if(n)n.innerHTML=`<span class="cov" style="background:${cov.bg};color:${cov.cor}">${cov.icon} ${esc(cov.label)}</span>`;};
   const cepBtn=$('#btnCep');if(cepBtn)cepBtn.onclick=async()=>{cepBtn.textContent='...';const r=await viaCep($('#f_cep').value);cepBtn.textContent='Buscar';if(!r){toast('CEP não encontrado','err');return;}if(r.endereco)$('#f_end').value=r.endereco;if(r.bairro)$('#f_bairro').value=r.bairro;if(r.cidade)$('#f_cidade').value=r.cidade;if(r.uf&&$('#f_uf'))$('#f_uf').value=r.uf;toast('Endereço preenchido pelo CEP','ok');upCov();};
-  const geoBtn=$('#btnGeo');if(geoBtn)geoBtn.onclick=async()=>{const q=[$('#f_end').value,$('#f_num').value,$('#f_bairro').value,$('#f_cidade').value,'Brasil'].filter(Boolean).join(', ');geoBtn.textContent='📍 localizando...';const r=await geocode(q);geoBtn.textContent='📍 Localizar no mapa pelo endereço';if(!r){toast('Não localizado — informe lat/long manualmente','err');return;}$('#f_lat').value=r.lat.toFixed(6);$('#f_lng').value=r.lng.toFixed(6);toast('Localização encontrada','ok');upCov();};
+  const geoBtn=$('#btnGeo');if(geoBtn)geoBtn.onclick=async()=>{geoBtn.textContent='📍 localizando...';const r=await geocodeCliente({endereco:$('#f_end').value,numero:$('#f_num').value,bairro:$('#f_bairro').value,cidade:$('#f_cidade').value,estado:$('#f_uf').value,cep:$('#f_cep').value});geoBtn.textContent='📍 Localizar no mapa pelo endereço';if(!r){toast('Não localizado — informe lat/long manualmente','err');return;}$('#f_lat').value=r.lat.toFixed(6);$('#f_lng').value=r.lng.toFixed(6);toast('Localização encontrada','ok');upCov();};
   const bb=$('#f_bairro');if(bb)bb.addEventListener('blur',upCov);const fl=$('#f_lat'),fg=$('#f_lng');if(fl)fl.addEventListener('blur',upCov);if(fg)fg.addEventListener('blur',upCov);
   if(id)upCov();
   $('#saveCli').onclick=()=>{
@@ -1189,8 +1189,12 @@ function formCliente(id,cb){
     const lat=parseFloat($('#f_lat').value),lng=parseFloat($('#f_lng').value);
     const data={nome,cpf:$('#f_cpf').value,nascimento:$('#f_nasc').value,telefone:$('#f_tel').value,whatsapp:$('#f_wa').value,cep:$('#f_cep').value,endereco:$('#f_end').value,numero:$('#f_num').value,complemento:$('#f_comp').value,bairro:$('#f_bairro').value,cidade:$('#f_cidade').value,estado:$('#f_uf').value,origem:$('#f_origem').value,referencia:$('#f_ref').value,lat:isNaN(lat)?null:lat,lng:isNaN(lng)?null:lng,obs:$('#f_obs').value};
     let saved;
+    const endMudou=id&&(['endereco','numero','bairro','cidade','cep'].some(k=>(c[k]||'')!==(data[k]||'')));
+    if(endMudou&&c.lat!=null&&$('#f_lat').value===String(c.lat)){data.lat=null;data.lng=null;}
+    data.geoFalhou=false;data.geoAprox=false;
     if(id){Object.assign(c,data);saved=c;}else{saved={id:uid(),...data,dataCadastro:today()};DB.clientes.push(saved);}
     save();closeModal();toast('Cliente salvo','ok');
+    if(saved.lat==null&&(saved.endereco||saved.bairro||saved.cep))geoFila([saved.id]);
     if(CURRENT==='clientes')renderCliList();
     cb&&cb(saved);
   };
@@ -1896,6 +1900,40 @@ function coberturaCliente(c){const a=areaDoCliente(c);
 async function viaCep(cep){const c=(cep||'').replace(/\D/g,'');if(c.length!==8)return null;try{const r=await fetch(`https://viacep.com.br/ws/${c}/json/`);const j=await r.json();if(j.erro)return null;return{endereco:j.logradouro||'',bairro:j.bairro||'',cidade:j.localidade||'',uf:j.uf||''};}catch(e){return null;}}
 async function geocode(q){try{const r=await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(q)}`,{headers:{Accept:'application/json'}});const j=await r.json();if(j&&j[0])return{lat:+j[0].lat,lng:+j[0].lon};}catch(e){}return null;}
 
+/* ========== LOCALIZAÇÃO AUTOMÁTICA DOS CLIENTES (pelo endereço) ========== */
+let GEO_FILA=[],GEO_RODANDO=false;
+function geoPerto(r){const c=DB.config.mapCenter||[-22.925,-43.68];return r&&Math.abs(r.lat-c[0])<1.2&&Math.abs(r.lng-c[1])<1.2;}
+async function geocodeCliente(c){
+  const cid=(c.cidade||'Rio de Janeiro').trim(),uf=(c.estado||'RJ').trim(),cep=(c.cep||'').replace(/\D/g,'');
+  const rua=(c.endereco||'').trim(),num=(c.numero||'').toString().trim(),bai=(c.bairro||'').trim();
+  const tent=[];
+  if(rua)tent.push({q:[rua+(num?', '+num:''),bai,cid,uf].filter(Boolean).join(', '),aprox:false});
+  if(rua&&num)tent.push({q:[rua,bai,cid,uf].filter(Boolean).join(', '),aprox:false});
+  if(cep.length===8)tent.push({q:cep.slice(0,5)+'-'+cep.slice(5)+', '+cid,aprox:true});
+  if(bai)tent.push({q:[bai,cid,uf].join(', '),aprox:true});
+  for(const t of tent){const r=await geocode(t.q);await new Promise(ok=>setTimeout(ok,1100));if(r&&geoPerto(r))return{...r,aprox:t.aprox};}
+  return null;
+}
+function geoFila(ids){ids.forEach(id=>{if(!GEO_FILA.includes(id))GEO_FILA.push(id);});if(!GEO_RODANDO)geoRodar();}
+async function geoRodar(){
+  GEO_RODANDO=true;let achou=0;
+  try{
+    while(GEO_FILA.length){
+      const id=GEO_FILA.shift();const c=clienteById(id);if(!c||c.lat!=null)continue;
+      const r=await geocodeCliente(c);
+      const c2=clienteById(id);if(!c2||c2.lat!=null)continue;
+      if(r){c2.lat=+r.lat.toFixed(6);c2.lng=+r.lng.toFixed(6);c2.geoAprox=!!r.aprox;c2.geoFalhou=false;achou++;}
+      else c2.geoFalhou=true;
+      save();
+      if(CURRENT==='mapa'&&MAP_TAB!=='areas'&&!DRAW_MODE&&!($('#modalBg')&&$('#modalBg').classList.contains('show')))RENDER.mapa();
+    }
+  }finally{GEO_RODANDO=false;}
+  if(achou)toast('📍 '+achou+' cliente(s) colocado(s) no mapa','ok');
+}
+function geoSemPosicao(incluirFalhos){return DB.clientes.filter(c=>c.lat==null&&(c.endereco||c.bairro||c.cep)&&(incluirFalhos||!c.geoFalhou));}
+function geoPendentes(incluirFalhos){const l=geoSemPosicao(incluirFalhos);if(l.length)geoFila(l.map(c=>c.id));return l.length;}
+function geoLocalizarTodos(){const n=geoPendentes(true);toast(n?'Localizando '+n+' cliente(s)... leva ~2s por cliente':'Todos os clientes com endereço já estão no mapa','ok');}
+
 /* ========== LOGÍSTICA: PEDIDO / ENTREGA HELPERS ========== */
 function setStatusPedido(v,status){v.status=status;v.timeline=v.timeline||[];v.timeline.push({status,ts:today()+'T'+nowTime()});}
 function tsOf(v,status){const t=(v.timeline||[]).find(x=>x.status===status);return t?t.ts:null;}
@@ -1917,6 +1955,7 @@ function enviarWhats(id,statusKey){const v=DB.vendas.find(x=>x.id===id);if(!v)re
 /* ========== MAPA DE ENTREGAS ========== */
 let MAP_VIEW=null, MAP=null, MAP_TAB='operacao', DRAW_MODE=false, DRAW_PTS=[], DRAW_LAYER=null, COM_INI='', COM_FIM='';
 RENDER.mapa=function(){
+  setTimeout(()=>geoPendentes(false),400);
   const tabs=[['operacao','Operação'],['areas','Áreas'],['comercial','Comercial'],['calor','Mapa de calor'],['radar','Radar']];
   $('#content').innerHTML=`
    <div class="seg" style="margin-bottom:14px;flex-wrap:wrap">${tabs.map(([k,l])=>`<button class="${MAP_TAB===k?'active':''}" onclick="mapTab('${k}')">${l}</button>`).join('')}</div>
@@ -1953,7 +1992,7 @@ function fixMapSize(){
 window.addEventListener('resize',()=>{if(MAP&&document.getElementById('mapCanvas')){try{MAP.invalidateSize(true);}catch(e){}}});
 function drawAreasLayer(){(DB.areas||[]).forEach(a=>{if(!a.poligono||a.poligono.length<3)return;const op=a.status==='atende'?.18:.10;L.polygon(a.poligono,{color:a.cor,weight:2,fillColor:a.cor,fillOpacity:op,dashArray:a.status==='expansao'?'6 6':null}).addTo(MAP).bindPopup(`<b>${esc(a.nome)}</b><br>${a.status==='atende'?'Atendemos':a.status==='expansao'?'Em expansão':'Não atendemos'}<br>Taxa ${money(a.taxa)}${a.pedidoMin?' · mín '+money(a.pedidoMin):''}<br>~${a.tempoMedio} min`);});}
 function clientLatLng(c){return (c.lat!=null&&c.lng!=null)?[c.lat,c.lng]:null;}
-function layerClientes(){DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const cov=coberturaCliente(c);L.circleMarker(ll,{radius:6,color:'#fff',weight:2,fillColor:cov.k==='ok'?'#1e56d6':cov.k==='exp'?'#e08a00':'#e01e26',fillOpacity:.9}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(enderecoCompleto(c))}<br>${cov.icon} ${esc(cov.label)}`);});}
+function layerClientes(){DB.clientes.forEach(c=>{const ll=clientLatLng(c);if(!ll)return;const cov=coberturaCliente(c);L.circleMarker(ll,{radius:6,color:'#fff',weight:2,fillColor:cov.k==='ok'?'#1e56d6':cov.k==='exp'?'#e08a00':'#e01e26',fillOpacity:.9}).addTo(MAP).bindPopup(`<b>${esc(c.nome)}</b><br>${esc(enderecoCompleto(c))}${c.geoAprox?'<br><i style="color:#8a5a00">posição aproximada (bairro/CEP)</i>':''}<br>${cov.icon} ${esc(cov.label)}`);});}
 function layerOperacao(){
   layerClientes();
   entregasEmAndamento().forEach(v=>{const c=clienteById(v.clienteId);const ll=c&&clientLatLng(c);if(ll){const clr=v.status==='Saiu para entrega'?'#12307f':'#e08a00';L.marker(ll).addTo(MAP).bindPopup(`🛵 <b>Pedido #${v.numero}</b><br>${esc(c.nome)}<br>${esc(v.status)}<br>${v.entregador?'Entregador: '+esc(v.entregador):'Sem entregador'}`);}
@@ -1977,6 +2016,7 @@ function renderMapPanel(){
     p.innerHTML=`
      <div class="card pad"><div class="section-title"><h2>Operação no mapa</h2></div>
        <div class="stat-line"><span>📍 Clientes no mapa</span><b>${comCoord}/${DB.clientes.length}</b></div>
+       ${comCoord<DB.clientes.length?`<button class="btn btn-ghost btn-sm btn-block" style="margin:6px 0" onclick="geoLocalizarTodos()">📍 Localizar clientes sem posição (${DB.clientes.length-comCoord})</button>${GEO_RODANDO?'<div style="font-size:11.5px;color:var(--muted)">Localizando... ('+GEO_FILA.length+' na fila)</div>':''}${DB.clientes.some(c=>c.lat==null&&c.geoFalhou)?'<div style="font-size:11.5px;color:var(--muted)">Alguns endereços não foram achados — abra o cliente e confira rua/bairro/CEP.</div>':''}`:''}
        <div class="stat-line"><span>🛵 Entregas em andamento</span><b>${emAnd.length}</b></div>
        <div class="stat-line"><span>🟢 A caminho agora</span><b>${emRota.length}</b></div>
        <div class="stat-line"><span>🗺️ Áreas cadastradas</span><b>${(DB.areas||[]).length}</b></div>
@@ -2608,6 +2648,7 @@ function doLogin(){
   const first=NAV.flatMap(g=>g.items).find(allowed);
   CURRENT=first.id;go(first.id);
   setTimeout(syncEntregas,300);
+  setTimeout(()=>geoPendentes(false),3000);
   if(user.senha==='admin'||user.senha==='123')setTimeout(pedirNovaSenha,400);
 }
 function pedirNovaSenha(){
