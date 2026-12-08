@@ -3090,6 +3090,7 @@ function olPhoneLookup(){const el=document.getElementById('ol_fone');if(!el)retu
 async function olCep(){const el=document.getElementById('ol_cep');if(!el)return;const r=await viaCep(el.value);if(!r)return;const set=(id,v)=>{const e=document.getElementById(id);if(e&&v){e.value=v;OL_FORM[id]=v;}};set('ol_end',r.endereco);set('ol_bairro',r.bairro);set('ol_cidade',r.cidade);renderPedir();}
 function olRepetir(){if(!OL_CLIENT)return;const vs=comprasCliente(OL_CLIENT.id);if(!vs.length){toast('Sem pedidos anteriores','err');return;}const last=vs[vs.length-1];OL_CART={};last.itens.forEach(i=>{if(olProd(i.produtoId))OL_CART[i.produtoId]=(OL_CART[i.produtoId]||0)+i.qtd;});renderPedir();}
 function renderPedir(){
+  if(/\/gasdopovo$/.test(location.hash||''))return renderGasDoPovo();
   olSnap();
   const app=$('#app'),login=$('#login');if(app)app.style.display='none';if(login)login.style.display='none';
   let host=document.getElementById('pedirView');if(!host){host=document.createElement('div');host.id='pedirView';document.body.appendChild(host);}
@@ -3106,6 +3107,7 @@ function renderPedir(){
        <h2 style="margin:6px 0;font-size:20px">${esc((OL_CAT?OL_CAT.empresa:DB.config.empresa)||'Pedir Gás')}</h2>
        <div style="color:#5b6b8c;font-size:13px">${esc((OL_CAT?OL_CAT.slogan:DB.config.slogan)||'Peça em 1 minuto, entregamos rápido')}</div>
      </div>
+     <button onclick="olGdp(true)" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;margin-bottom:12px;padding:12px 14px;border-radius:12px;background:linear-gradient(135deg,#0d8a43,#12a150);color:#fff;border:0;cursor:pointer"><span style="font-size:26px">🟢</span><span style="flex:1"><b style="font-size:14.5px">Gás do Povo</b><div style="font-size:12px;opacity:.92">Saiba se você tem direito e como usar</div></span><b style="font-size:20px">›</b></button>
      ${OL_CLIENT?`<div style="background:#e6f6ed;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:13.5px">👋 Olá, <b>${esc(OL_CLIENT.nome)}</b>! Que bom te ver de novo.
        ${comprasCliente(OL_CLIENT.id).length?`<button onclick="olRepetir()" style="display:block;width:100%;margin-top:10px;padding:12px;border-radius:10px;background:#12307f;color:#fff;font-weight:800;font-size:14px">🔁 PEDIR O MESMO NOVAMENTE</button>`:''}</div>`:''}
 
@@ -3140,7 +3142,7 @@ function renderPedir(){
      <div style="display:flex;flex-wrap:wrap;gap:8px">
        ${pays.map(p=>`<button onclick="OL_PAY='${p}';renderPedir()" style="padding:10px 14px;border-radius:10px;font-weight:700;font-size:13px;border:2px solid ${OL_PAY===p?'#12307f':'#e3e8f2'};background:${OL_PAY===p?'#e6ecfb':'#fff'};color:#12307f">${p}</button>`).join('')}
      </div>
-     ${waPedidos()?`<a href="${waLink(waPedidos(),'Olá! Quero pedir gás pelo Gás do Povo.')}" target="_blank" style="display:block;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff;border:1px dashed #12a150;color:#128c43;font-size:13px;font-weight:700;text-decoration:none">🟢 Gás do Povo? Atendimento só pelo WhatsApp — toque aqui</a>`:''}
+     <button onclick="olGdp(true)" style="display:block;width:100%;text-align:left;margin-top:10px;padding:11px 12px;border-radius:10px;background:#fff;border:1.5px dashed #12a150;color:#128c43;font-size:13px;font-weight:700">🟢 Tem Gás do Povo? Veja como usar e consulte seu CPF →</button>
      ${OL_PAY==='Dinheiro'?`<input id="ol_troco" placeholder="Troco para quanto? (opcional)" style="${olInp()}margin-top:10px">`:''}
      <textarea id="ol_obs" placeholder="Observação (opcional)" style="${olInp()}margin-top:10px;min-height:60px"></textarea>
    </div>
@@ -3150,6 +3152,32 @@ function renderPedir(){
    </div>`;
   olRestore();
 }
+function olGdp(on){const h=(location.hash||'').replace(/\/gasdopovo$/,'');if(!on){location.hash=h;return;}try{olSnap();}catch(e){}location.hash=h+'/gasdopovo';}
+function renderGasDoPovo(){
+  const host=document.getElementById('pedirView');if(!host)return;host.scrollTop=0;
+  const wa=waPedidos();const emp=(OL_CAT?OL_CAT.empresa:DB.config.empresa)||'';
+  const card=(t,b,cor)=>`<div style="background:#fff;border:1px solid #e3e8f2;border-radius:14px;padding:14px 15px;margin-bottom:12px${cor?';border-left:4px solid '+cor:''}"><div style="font-weight:800;font-size:15px;margin-bottom:8px">${t}</div><div style="font-size:13.5px;line-height:1.6;color:#2b3a5c">${b}</div></div>`;
+  const li=a=>'<ul style="margin:0;padding-left:18px">'+a.map(x=>`<li style="margin-bottom:5px">${x}</li>`).join('')+'</ul>';
+  const ol=a=>'<ol style="margin:0;padding-left:20px">'+a.map(x=>`<li style="margin-bottom:6px">${x}</li>`).join('')+'</ol>';
+  const btn=(href,txt,bg,fg)=>`<a href="${href}" target="_blank" rel="noopener" style="display:block;text-align:center;padding:13px;border-radius:12px;background:${bg};color:${fg||'#fff'};font-weight:800;font-size:14.5px;text-decoration:none;margin-top:10px">${txt}</a>`;
+  const tel=(n,l)=>`<a href="tel:${n.replace(/\D/g,'')}" style="color:#12307f;font-weight:700">${l||n}</a>`;
+  host.innerHTML=`<div style="max-width:560px;margin:0 auto;padding:14px 16px 110px">
+    <button onclick="olGdp(false)" style="background:none;border:0;color:#12307f;font-weight:700;font-size:14px;padding:6px 0;cursor:pointer">← Voltar para o pedido</button>
+    <div style="background:linear-gradient(135deg,#0d8a43,#12a150);color:#fff;border-radius:16px;padding:18px;margin:8px 0 14px">
+      <div style="font-size:30px">🟢🔥</div><h2 style="margin:6px 0 4px;font-size:21px">Gás do Povo</h2>
+      <div style="font-size:13.5px;opacity:.95;line-height:1.5">Programa do Governo Federal que dá a <b>recarga do botijão de gás de cozinha de graça</b> para famílias de baixa renda.${emp?` Aqui na <b>${esc(emp)}</b> você pode usar o seu.`:''}</div>
+      ${btn('https://gasdopovo.mds.gov.br/','🔎 Consultar meu CPF — tenho direito?','#fff','#0d8a43')}
+      <div style="font-size:11.5px;opacity:.9;margin-top:6px;text-align:center">Site oficial do Governo (MDS). Use o CPF do responsável pela família no CadÚnico.</div>
+    </div>
+    ${card('✅ Quem tem direito',`A família precisa cumprir <b>todas</b> as regras:`+li(['Estar no <b>CadÚnico</b> com cadastro atualizado nos últimos <b>2 anos</b>;','Renda de até <b>meio salário-mínimo por pessoa</b>;','Ter pelo menos <b>2 pessoas</b> na família do CadÚnico;','<b>CPF do responsável</b> regular na Receita Federal e certo no CadÚnico.'])+`<div style="margin-top:6px;font-size:12.5px;color:#5b6b8c">Hoje o programa dá prioridade a quem recebe Bolsa Família. A entrada de novas famílias depende da verba do mês.</div>`,'#12a150')}
+    ${card('🎟️ Quantos botijões',li(['Família de <b>2 ou 3 pessoas</b>: até <b>4 vales por ano</b> (cada vale vale por 3 meses);','Família de <b>4 ou mais</b>: até <b>6 vales por ano</b> (cada vale vale por 2 meses).'])+`<div style="margin-top:6px;font-size:12.5px;color:#5b6b8c">Se o vale vencer sem usar, você <b>não perde</b> o benefício: vem um novo depois.</div>`)}
+    ${card('📱 Atualize seu celular no CAIXA Tem',`O código para liberar o gás chega por <b>SMS</b> no celular cadastrado na CAIXA. Se o número estiver errado, o código não chega.`+ol(['Abra o app <b>CAIXA Tem</b>;','Toque em <b>Minha Conta</b>;','Entre em <b>Dados Pessoais</b> → <b>Dados de contato</b>;','Confira o número do celular, corrija se precisar e toque em <b>Salvar</b>.'])+`<div style="background:#fff7e6;border-radius:10px;padding:9px 11px;margin-top:6px;font-size:12.5px;color:#8a5a00">⚠️ Mesmo que o número já esteja certo, <b>confirme e salve de novo</b>. Sem celular? Vá a uma agência da CAIXA com documento. Ajuda: ${tel('08007260101','0800 726 0101')} (24h).</div>`,'#e08a00')}
+    ${card('🛵 Como usar com a gente',ol([`Chame a gente no <b>WhatsApp</b> e diga que é Gás do Povo;`,'Tenha em mãos <b>um destes</b>: cartão do <b>Bolsa Família com chip</b>, <b>cartão de débito da CAIXA</b> ou o <b>CPF do responsável</b> + o <b>código que chega por SMS</b>;','Entregue o <b>botijão vazio</b> e receba o cheio.'])+`<div style="margin-top:6px;font-size:12.5px;color:#5b6b8c">O vale cobre só o gás. A <b>taxa de entrega</b> do Gás do Povo é cobrada à parte — a gente te informa no WhatsApp.</div>`+(wa?btn(waLink(wa,'Olá! Quero usar meu Gás do Povo. Meu endereço é: '),'💬 Quero usar meu Gás do Povo','#25d366'):''),'#12307f')}
+    ${card('❓ Não apareceu o vale?',li(['No app <b>Meu Social – Gás do Povo</b>, a aba <b>Vales</b> mostra qual regra está faltando;','Cadastro desatualizado ou com pendência: atualize o <b>CadÚnico no CRAS</b> da sua região;','Código não chega: confirme o celular no <b>CAIXA Tem</b> (passo acima).']))}
+    ${card('📞 Onde consultar',li([`Site: <a href="https://gasdopovo.mds.gov.br/" target="_blank" rel="noopener" style="color:#12307f;font-weight:700">gasdopovo.mds.gov.br</a>`,'App <b>Meu Social – Gás do Povo</b> (Play Store / App Store), entrando com a conta gov.br;',`Disque Social ${tel('121')} (grátis, seg. a sex., 7h às 19h);`,`CAIXA Cidadão ${tel('08007260207','0800 726 0207')} ou ${tel('111')}.`]))}
+    <div style="font-size:11px;color:#8a97b3;text-align:center;margin-top:6px">Informações do Governo Federal (MDS / CAIXA). Regras podem mudar — confira sempre no site oficial.</div>
+    <button onclick="olGdp(false)" style="display:block;width:100%;margin-top:14px;padding:14px;border-radius:12px;background:#12307f;color:#fff;font-weight:800;font-size:15px;border:0">🛒 Fazer pedido normal</button>
+  </div>`;}
 function olInp(){return 'width:100%;padding:11px;border:1.5px solid #e3e8f2;border-radius:10px;font-size:14px;margin-bottom:8px;box-sizing:border-box;';}
 async function enviarPedidoServidor(){
   const g=id=>(document.getElementById(id)||{}).value||'';
@@ -3526,7 +3554,7 @@ save();
 if(syncOn()){const lc=document.getElementById('lgCloud');if(lc)lc.style.display='block';if(DB.config.syncToken)cloudPull();}
 if(!syncOn())protegerSenhas();
 // rotas públicas (#/acompanhar/TOKEN e #/pedir) — NÃO dependem de licença
-window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0||h.indexOf('#/entregador/')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');const rv=document.getElementById('riderView');if(tv||pv||rv){if(tv)tv.remove();if(pv)pv.remove();if(rv)rv.remove();location.reload();}}});
+window.addEventListener('hashchange',()=>{const h=location.hash||'';if(h.indexOf('#/pedir')===0&&document.getElementById('pedirView')&&(OL_CAT||OL_SERVER)&&(!OL_LOJA||h.indexOf(OL_LOJA)>=0)){renderPedir();if(!/\/gasdopovo$/.test(h)){const pv=document.getElementById('pedirView');if(pv)pv.scrollTop=0;}return;}if(h.indexOf('#/acompanhar/')===0||h.indexOf('#/pedir')===0||h.indexOf('#/entregador/')===0){handleHashRoute();}else{const tv=document.getElementById('trackView');const pv=document.getElementById('pedirView');const rv=document.getElementById('riderView');if(tv||pv||rv){if(tv)tv.remove();if(pv)pv.remove();if(rv)rv.remove();location.reload();}}});
 (function(){
   const h0=location.hash||'';
   if(h0.indexOf('#/acompanhar/')===0||h0.indexOf('#/pedir')===0||h0.indexOf('#/entregador/')===0){handleHashRoute();return;}
